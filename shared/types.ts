@@ -114,7 +114,7 @@ export interface TranslateRequest {
 export interface TranslateResponse {
   translatedText: string;
   detectedSourceLanguage: SupportedLanguage;
-  confidence: number;
+  confidence?: number;
   alternatives?: string[];
   appliedGlossaryTerms?: string[];
 }
@@ -134,7 +134,7 @@ export interface ReplySuggestion {
   text: string;
   tone: ToneStyle;
   lengthTag: 'short' | 'medium' | 'detailed';
-  confidence: number;
+  confidence?: number;
 }
 
 export interface ReplyResponse {
@@ -276,3 +276,38 @@ export interface ApiResponse<T> {
   };
 }
 
+
+// ---------------------------------------------------------------------------
+// Assist engine: the one contract used by the web app, Android and Windows
+// ---------------------------------------------------------------------------
+
+/** 'ai' = written by an AI model, 'translation' = plain machine translation, 'template' = fixed general reply. */
+export type AssistBasis = 'ai' | 'translation' | 'template';
+
+export interface AssistOption {
+  id: string;
+  label: string;
+  text: string;
+  /** What `text` says, in the user's own language, so they can check it before sending. */
+  meaning: string | null;
+  /** Problems found by automatic checks, e.g. a number that went missing. Empty = none found. */
+  warnings: string[];
+}
+
+export interface AssistResponse {
+  mode: 'reply' | 'compose';
+  basis: AssistBasis;
+  /** reply: what the received message says. compose: how the draft was understood. */
+  meaning: string | null;
+  options: AssistOption[];
+  /** Plain-language note the UI must show, e.g. "AI not available". */
+  notice: string | null;
+  provider: string;
+}
+
+/** Streamed answers (Accept: application/x-ndjson): one JSON line per stage, so something shows at once. */
+export type AssistStage =
+  | { stage: 'quick'; meaning: string | null; translation: string | null }
+  | { stage: 'options'; data: AssistResponse }
+  | { stage: 'done'; data: AssistResponse }
+  | { stage: 'error'; message: string };

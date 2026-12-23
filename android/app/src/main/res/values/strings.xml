@@ -1,13 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">LangFlow AI Keyboard</string>
-    <string name="ime_name">LangFlow Multilingual Keyboard</string>
-    <string name="action_translate">Translate</string>
-    <string name="action_smart_reply">Smart Reply</string>
-    <string name="action_word_tone">Word Tone</string>
-    <string name="action_fix_grammar">Fix Grammar</string>
-    <string name="action_chatgpt">ChatGPT</string>
-    <string name="toast_secure_field">AI features are disabled in password and sensitive fields for your security.</string>
-    <string name="toast_no_text">Please select or type text first.</string>
-    <string name="toast_stale_dropped">App switched. Inactive request safely cancelled.</string>
+    <string name="app_name">AI KeyBoard</string>
+    <string name="action_reply">Reply</string>
+    <string name="action_improve">Improve</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_voice">Speak</string>
+    <string name="action_settings">Settings</string>
+    <string name="next_keyboard">Switch keyboard</string>
+    <string name="shift">Shift</string>
+    <string name="delete">Delete</string>
+    <string name="enter">Enter</string>
+    <string name="space">space</string>
+    <string name="back_to_keys">‹ Back to keys</string>
+    <string name="try_again">Try again</string>
+    <string name="tap_to_insert">Tap one to put it in the message box. It is not sent until you send it. AI can be wrong, so check the meaning.</string>
+    <string name="no_meaning">(meaning check not available)</string>
+    <string name="meaning_in">Meaning in %1$s</string>
+    <string name="understood_as">Understood as (%1$s)</string>
+    <string name="loading_reply">Translating and writing replies…</string>
+    <string name="loading_improve">Writing correct versions…</string>
+    <string name="copy_first">First copy the message you want to answer: press and hold it, then tap Copy. Then tap Reply again.</string>
+    <string name="type_first">Type something first. Hinglish is fine.</string>
+    <string name="too_long">This text is too long. Use up to 2000 characters.</string>
+    <string name="text_changed">The text changed in the meantime, so nothing was replaced. Please try again.</string>
+    <string name="nothing_to_undo">Nothing to undo</string>
+    <string name="something_wrong">Something went wrong. Please try again.</string>
+    <string name="listening">Listening…</string>
+    <string name="testing">Testing…</string>
+    <string name="connected">✓ Connected</string>
 </resources>

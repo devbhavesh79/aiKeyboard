@@ -33,4 +33,5 @@ local.properties
 # Playwright artifacts
 .playwright-mcp/
 tests/screenshots/
-
+live-check-report.txt
+windows/build/

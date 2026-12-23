@@ -4,17 +4,6 @@ import { auditService } from '../../backend/services/audit.service';
 export function runPrivacySecurityTests() {
   console.log('\n--- Running Privacy & Security Threat Model Tests ---');
 
-  // Test 1: Password field isolation logic
-  function canActivateAI(editorInfo: { inputType: number; isPassword: boolean }) {
-    if (editorInfo.isPassword) return false;
-    return true;
-  }
-  
-  if (canActivateAI({ inputType: 129, isPassword: true })) {
-    throw new Error('Security failure: AI allowed in password field!');
-  }
-  console.log('✓ Password / PIN field isolation confirmed: AI features disabled.');
-
   // Test 2: Privacy-safe audit telemetry (no raw content in logs)
   auditService.record({
     feature: 'translate',

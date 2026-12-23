@@ -1,37 +1,41 @@
-# LangFlow AI Keyboard
+# AI KeyBoard
 
-> **A real, production-grade system communication keyboard platform** that brings real-time translation, AI reply assistance, tone rewriting, grammar restructuring, and multilingual communication directly into your natural typing workflow.
+Understand a message in Hindi, and answer it in correct, polite English. Works on Windows and Android, on top of WhatsApp or any other app.
 
----
+- **Reply**: take a message you received. You get its Hindi meaning and four replies: best, yes, no, ask for details.
+- **Improve**: type in Hinglish, Hindi or broken English. You get professional (best), polite, friendly and short versions.
+- Every option shows its Hindi meaning, so you can check it. Missing or added numbers get a warning.
+- Nothing is ever sent for you. An option only goes into the message box.
 
-## Key Highlights
-- **Normal Keyboard First**: 100% local, high-speed typing with QWERTY, numeric, symbol, and emoji layouts. Unaffected by network outages or cloud downtime.
-- **Inside Any App**: Type naturally inside WhatsApp, Telegram, Gmail, Instagram, LinkedIn, Slack, Messages, Chrome, or any text field.
-- **Smart AI Activation**: No background surveillance. AI operations execute ONLY upon explicit user taps.
-- **Password & PIN Isolation**: Automatically detects secure credential fields and disables AI toolbar.
-- **User Control Always**: The user always reviews the output before insertion, edits if needed, and manually taps the host app's Send button. **Never auto-sends messages.**
-- **Privacy & Safety First**: Zero raw message logging. Prompt injection defenses. Factual safety enforcement (never hallucinates user availability or agreement).
+## Start
 
----
+1. Double-click `START_HERE.bat`. The first time, Notepad opens `.env`: put in one AI key (Gemini, Groq or NVIDIA) and save.
+2. The practice page opens at http://localhost:3000. Keep the black window open: Windows and the phone use this server.
 
-## Directory Structure
-```
-├── android/            # Real Android InputMethodService clean architecture
-├── ios/                # iOS Custom Keyboard Extension (UIInputViewController)
-├── windows/            # Windows Text Services Framework (TSF) native IME
-├── macos/              # macOS Input Method Kit (IMK) integration
-├── backend/            # Express backend & Gemini 3.8 Flash AI Gateway
-├── database/           # PostgreSQL migrations & schema
-├── shared/             # Cross-platform types, DTOs & contracts
-├── tests/              # Comprehensive test runner & evaluation benchmarks
-├── docs/               # In-depth architectural & platform manuals
-└── src/                # Interactive studio & keyboard sandbox simulator
-```
+### Windows
+Double-click `WINDOWS_KEYBOARD.bat`. In any app:
+- select a message, press **Ctrl+Alt+R** for replies
+- click in the box you type in, press **Ctrl+Alt+E** to improve your text
+- click an option or press 1 to 4
 
-## Running Locally
-```bash
-npm install
-npm test
-npm run dev
-```
-Open [http://localhost:3000](http://localhost:3000) to test the live interactive keyboard simulator and platform studio.
+If a message cannot be selected, copy it first and then press Ctrl+Alt+R.
+
+### Android
+1. Copy `AI-KeyBoard.apk` to the phone and install it. Remove an older version first.
+2. Open the app and follow its steps. The server window on the PC shows the address to enter, for example `http://192.168.1.5:3000`. Phone and PC must be on the same Wi-Fi. If Windows Firewall asks, allow private networks.
+3. In WhatsApp: press and hold a message, tap **Copy**, tap the message box, tap **Reply**. Or type and tap **Improve**.
+
+To use the phone away from home, run the server on a VPS behind https and enter that address.
+
+## Tests
+
+| Command | What it proves |
+|---|---|
+| `npm test` | Rules of the engine, including every way the AI can fail |
+| `npm run test:playwright` | The whole page in a real browser. Add `-- --show` to watch. First time: `npx playwright install chromium` |
+| `TEST_WINDOWS.bat` | Shortcuts, copy, paste and server on this PC |
+| `CHECK_LIVE.bat` | Real AI answers to 12 difficult messages. Read the report yourself too |
+
+The first two use stand-in AI answers, so they say nothing about language quality. Only `CHECK_LIVE.bat` does.
+
+See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).

@@ -1,37 +1,18 @@
+import './fast-timers';
+import './use-temp-db'; // must be first: keeps tests away from your real data
 import { runDictionaryGlossaryTests } from './unit/dictionary-glossary.test';
-import { runInputConnectionTests } from './unit/inputconnection.test';
 import { runPrivacySecurityTests } from './unit/privacy-security.test';
-import { runAIQualityBenchmarks } from './evaluation/ai-quality-benchmark.test';
+import { runAssistTests } from './unit/assist.test';
 
-async function main() {
-  console.log('============================================================');
-  console.log('AI KeyBoard - Automated Comprehensive Test Suite');
-  console.log('============================================================');
-
-  let passed = 0;
-  let total = 4;
-
+(async () => {
   try {
     runDictionaryGlossaryTests();
-    passed++;
-
-    runInputConnectionTests();
-    passed++;
-
     runPrivacySecurityTests();
-    passed++;
-
-    await runAIQualityBenchmarks();
-    passed++;
-
-    console.log('\n============================================================');
-    console.log(`TEST REPORT: ALL ${passed}/${total} TEST SUITES PASSED CLEANLY!`);
-    console.log('============================================================\n');
+    await runAssistTests();
+    console.log('\nAll unit tests passed.');
     process.exit(0);
   } catch (error: any) {
-    console.error('\n❌ TEST FAILURE:', error.message || error);
+    console.error('\nTEST FAILED:', error?.stack || error);
     process.exit(1);
   }
-}
-
-main();
+})();

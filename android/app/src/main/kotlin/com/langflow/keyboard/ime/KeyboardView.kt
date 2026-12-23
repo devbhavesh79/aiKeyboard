@@ -1,701 +1,310 @@
 package com.langflow.keyboard.ime
 
 import android.annotation.SuppressLint
-import android.app.AlertDialog
 import android.content.Context
-import android.content.Intent
-import android.graphics.Color
-import android.os.Build
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Handler
 import android.os.Looper
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.util.AttributeSet
 import android.view.Gravity
-import android.view.LayoutInflater
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
-import android.widget.*
-import androidx.core.content.ContextCompat
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import com.langflow.keyboard.R
-import com.langflow.keyboard.model.GrammarResult
-import com.langflow.keyboard.model.LanguageOption
-import com.langflow.keyboard.model.ReplySuggestion
-import com.langflow.keyboard.model.ToneStyle
-import com.langflow.keyboard.model.TranslationMode
-import com.langflow.keyboard.ui.MainActivity
+import com.langflow.keyboard.client.AssistOption
+import com.langflow.keyboard.client.AssistResult
 
 /**
- * KeyboardView
- *
- * Custom Android Keyboard View implementing:
- * - AI Ribbon Toolbar (Translate, Tone, Smart Reply, Grammar, Voice, Undo, Settings, Language & Mode selector)
- * - Dynamic Word & Transliteration Suggestion Strip
- * - Continuous Backspace Auto-repeat on touch hold
- * - Shift & Double-tap Caps Lock states
- * - Responsive QWERTY, Numeric Row, and Symbol Keypad matrices
- * - Haptic feedback and touch animations
+ * The keyboard. A bar with the AI actions sits above the keys; meanings and options
+ * replace the keys while they are shown, so there is room to read them.
  */
-@SuppressLint("ClickableViewAccessibility")
-class KeyboardView @JvmOverloads constructor(
-    context: Context,
-    attrs: AttributeSet? = null,
-    defStyleAttr: Int = 0
-) : LinearLayout(context, attrs, defStyleAttr) {
+@SuppressLint("ViewConstructor", "ClickableViewAccessibility", "SetTextI18n")
+class KeyboardView(context: Context, private val listener: Listener) : LinearLayout(context) {
 
-    interface KeyEventListener {
-        fun onCharacter(char: String)
+    interface Listener {
+        fun onText(text: String)
         fun onDelete()
         fun onEnter()
-        fun onSpace()
-        fun onShiftToggle(isShifted: Boolean, isCapsLock: Boolean)
-        fun onTranslateRequested()
-        fun onToneRequested(toneKey: String)
-        fun onReplyRequested()
-        fun onGrammarRequested()
-        fun onVoiceRequested()
-        fun onUndoRequested()
-        fun onModeChanged(newMode: TranslationMode)
-        fun onLanguageSelected(lang: LanguageOption)
-        fun onSuggestionSelected(word: String)
+        fun onReply()
+        fun onImprove()
+        fun onUndo()
+        fun onVoice()
+        fun onSettings()
+        fun onNextKeyboard()
+        fun onOption(option: AssistOption)
+        fun onPanelClosed()
+        fun onRetry()
+        fun onWord(word: String)
     }
 
-    var listener: KeyEventListener? = null
+    private enum class Shift { OFF, ONCE, LOCK }
 
-    // UI View References
-    private val chipLanguage: TextView
-    private val chipMode: TextView
-    private val btnTranslate: LinearLayout
-    private val btnTone: LinearLayout
-    private val btnReply: LinearLayout
-    private val btnGrammar: LinearLayout
-    private val btnVoice: ImageView
-    private val btnUndo: ImageView
-    private val btnSettings: ImageView
-    private val statusBarContainer: LinearLayout
-    private val statusProgress: ProgressBar
-    private val tvStatusMessage: TextView
-    private val suggestionsContainer: LinearLayout
-    private val toneScroll: HorizontalScrollView
-    private val toneContainer: LinearLayout
-    private val keypadContainer: LinearLayout
+    private var shift = Shift.OFF
+    private var lastShiftTap = 0L
+    private var symbols = false
+    private var shiftView: ImageButton? = null
 
-    // Keyboard Matrix State
-    private var isShifted = false
-    private var isCapsLock = false
-    private var lastShiftTapTime = 0L
-    private var isSymbolsMode = false
-    private var isHapticEnabled = true
-    private val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    private val bar = LinearLayout(context)
+    private val words = LinearLayout(context)
+    private val keys = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(2), dp(4), dp(2), dp(6)) }
+    private val panelContent = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(12)) }
+    private val panel = ScrollView(context).apply { addView(panelContent); visibility = GONE }
+    private val letterKeys = mutableListOf<TextView>()
 
-    // Continuous backspace repeat
-    private val repeatHandler = Handler(Looper.getMainLooper())
-    private var isDeleting = false
-    private val deleteRepeatRunnable = object : Runnable {
-        override fun run() {
-            if (isDeleting) {
-                performKeyHaptic()
-                listener?.onDelete()
-                repeatHandler.postDelayed(this, 50)
-            }
-        }
+    private val repeat = Handler(Looper.getMainLooper())
+    private val deleteAgain = object : Runnable {
+        override fun run() { listener.onDelete(); repeat.postDelayed(this, 55) }
     }
-
-    // Active Modes
-    private var currentMode = TranslationMode.AUTO_TRANSLATE
-    private var currentSourceLang = "hinglish"
-    private var currentTargetLang = "en"
 
     init {
         orientation = VERTICAL
-        LayoutInflater.from(context).inflate(R.layout.keyboard_view, this, true)
-
-        chipLanguage = findViewById(R.id.chip_language)
-        chipMode = findViewById(R.id.chip_mode)
-        btnTranslate = findViewById(R.id.btn_action_translate)
-        btnTone = findViewById(R.id.btn_action_tone)
-        btnReply = findViewById(R.id.btn_action_reply)
-        btnGrammar = findViewById(R.id.btn_action_grammar)
-        btnVoice = findViewById(R.id.btn_action_voice)
-        btnUndo = findViewById(R.id.btn_action_undo)
-        btnSettings = findViewById(R.id.btn_action_settings)
-        statusBarContainer = findViewById(R.id.status_bar_container)
-        statusProgress = findViewById(R.id.status_progress)
-        tvStatusMessage = findViewById(R.id.tv_status_message)
-        suggestionsContainer = findViewById(R.id.suggestions_container)
-        toneScroll = findViewById(R.id.tone_scroll)
-        toneContainer = findViewById(R.id.tone_container)
-        keypadContainer = findViewById(R.id.keypad_container)
-
-        setupToolbarInteractions()
-        setupToneChips()
-        renderKeypad()
+        setBackgroundColor(color(R.color.keyboard_bg))
+        addView(bar, LayoutParams(MATCH_PARENT, dp(48)))
+        addView(words, LayoutParams(MATCH_PARENT, dp(40)))
+        val body = FrameLayout(context)
+        body.addView(keys, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        body.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, dp(PANEL_HEIGHT)))
+        addView(body, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        words.visibility = GONE
+        buildBar()
+        buildKeys()
     }
 
-    private fun setupToolbarInteractions() {
-        chipLanguage.setOnClickListener {
-            performKeyHaptic()
-            showLanguageSelectionDialog()
-        }
-
-        chipMode.setOnClickListener {
-            performKeyHaptic()
-            cycleNextMode()
-        }
-
-        btnTranslate.setOnClickListener {
-            performKeyHaptic()
-            listener?.onTranslateRequested()
-        }
-
-        btnTone.setOnClickListener {
-            performKeyHaptic()
-            toggleToneRibbon()
-        }
-
-        btnReply.setOnClickListener {
-            performKeyHaptic()
-            listener?.onReplyRequested()
-        }
-
-        btnGrammar.setOnClickListener {
-            performKeyHaptic()
-            listener?.onGrammarRequested()
-        }
-
-        btnVoice.setOnClickListener {
-            performKeyHaptic()
-            listener?.onVoiceRequested()
-        }
-
-        btnUndo.setOnClickListener {
-            performKeyHaptic()
-            listener?.onUndoRequested()
-        }
-
-        btnSettings.setOnClickListener {
-            performKeyHaptic()
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            context.startActivity(intent)
-        }
+    override fun onDetachedFromWindow() {
+        repeat.removeCallbacks(deleteAgain)
+        super.onDetachedFromWindow()
     }
 
-    private fun showLanguageSelectionDialog() {
-        val languages = LanguageOption.ALL
-        val items = languages.map { "${it.flagEmoji} ${it.name} (${it.nativeName})" }.toTypedArray()
+    // --- Top bar ---------------------------------------------------------------
 
-        val builder = AlertDialog.Builder(context)
-        builder.setTitle("Select Target Language")
-        builder.setItems(items) { _, which ->
-            val selected = languages[which]
-            setLanguages(currentSourceLang, selected.code)
-            listener?.onLanguageSelected(selected)
-        }
-        val dialog = builder.create()
-        dialog.window?.setType(android.view.WindowManager.LayoutParams.TYPE_APPLICATION_PANEL)
-        dialog.show()
+    private fun buildBar() {
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setPadding(dp(6), 0, dp(6), 0)
+        bar.addView(barButton(context.getString(R.string.action_reply), true) { listener.onReply() })
+        bar.addView(barButton(context.getString(R.string.action_improve), true) { listener.onImprove() })
+        bar.addView(barButton(context.getString(R.string.action_undo), false) { listener.onUndo() })
+        bar.addView(View(context), LayoutParams(0, 1, 1f))
+        bar.addView(icon(R.drawable.ic_mic, R.string.action_voice, null) { listener.onVoice() }, LayoutParams(dp(44), MATCH_PARENT))
+        bar.addView(icon(R.drawable.ic_settings, R.string.action_settings, null) { listener.onSettings() }, LayoutParams(dp(44), MATCH_PARENT))
     }
 
-    private fun setupToneChips() {
-        toneContainer.removeAllViews()
-        ToneStyle.values().forEach { tone ->
-            val chip = TextView(context).apply {
-                text = tone.displayName
-                textSize = 12f
-                setTextColor(ContextCompat.getColor(context, R.color.chip_text))
-                setBackgroundResource(R.drawable.toolbar_chip_background)
-                gravity = Gravity.CENTER
-                setPadding(dpToPx(12), dpToPx(6), dpToPx(12), dpToPx(6))
-                val params = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dpToPx(30)).apply {
-                    rightMargin = dpToPx(6)
-                }
-                layoutParams = params
-
-                setOnClickListener {
-                    performKeyHaptic()
-                    toneScroll.visibility = View.GONE
-                    listener?.onToneRequested(tone.actionKey)
-                }
-            }
-            toneContainer.addView(chip)
-        }
+    private fun barButton(label: String, main: Boolean, action: () -> Unit) = TextView(context).apply {
+        text = label
+        textSize = 14f
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        setTextColor(color(R.color.keyboard_text_primary))
+        setPadding(dp(14), 0, dp(14), 0)
+        background = rounded(if (main) R.color.primary_dark else R.color.keyboard_key_bg, R.color.keyboard_key_pressed, 8)
+        layoutParams = LayoutParams(WRAP_CONTENT, dp(36)).apply { rightMargin = dp(6) }
+        onTap(action)
     }
 
-    private fun toggleToneRibbon() {
-        toneScroll.visibility = if (toneScroll.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    /** In password, PIN and OTP fields the AI bar disappears completely. */
+    fun setSecure(secure: Boolean) {
+        closePanel()
+        bar.visibility = if (secure) GONE else VISIBLE
+        showWords(emptyList())
     }
 
-    private fun cycleNextMode() {
-        val modes = TranslationMode.values()
-        val nextIndex = (currentMode.ordinal + 1) % modes.size
-        setTranslationMode(modes[nextIndex])
-        listener?.onModeChanged(currentMode)
-    }
+    // --- On-device word suggestions --------------------------------------------
 
-    fun setTranslationMode(mode: TranslationMode) {
-        currentMode = mode
-        when (mode) {
-            TranslationMode.AUTO_TRANSLATE -> {
-                chipMode.text = "⚡ Auto Translate"
-                chipMode.setTextColor(ContextCompat.getColor(context, R.color.status_green))
-            }
-            TranslationMode.AI_ASSIST -> {
-                chipMode.text = "💡 AI Assist"
-                chipMode.setTextColor(ContextCompat.getColor(context, R.color.primary_light))
-            }
-            TranslationMode.AS_IS -> {
-                chipMode.text = "🚫 As-Is (Raw)"
-                chipMode.setTextColor(ContextCompat.getColor(context, R.color.keyboard_text_secondary))
-            }
-            TranslationMode.TRANSLATE_ON_SEND -> {
-                chipMode.text = "📤 Translate on Send"
-                chipMode.setTextColor(ContextCompat.getColor(context, R.color.status_amber))
-            }
-        }
-    }
-
-    fun setLanguages(source: String, target: String) {
-        currentSourceLang = source
-        currentTargetLang = target
-        val srcOpt = LanguageOption.findByCode(source)
-        val tgtOpt = LanguageOption.findByCode(target)
-        chipLanguage.text = "${srcOpt.flagEmoji} ${srcOpt.name} ➔ ${tgtOpt.name}"
-    }
-
-    fun setSecureState(isSecure: Boolean) {
-        if (isSecure) {
-            btnTranslate.visibility = View.GONE
-            btnTone.visibility = View.GONE
-            btnReply.visibility = View.GONE
-            btnGrammar.visibility = View.GONE
-            btnVoice.visibility = View.GONE
-            suggestionsContainer.removeAllViews()
-            statusProgress.visibility = View.GONE
-            tvStatusMessage.text = context.getString(R.string.toast_secure_field)
-            statusBarContainer.visibility = View.VISIBLE
-        } else {
-            btnTranslate.visibility = View.VISIBLE
-            btnTone.visibility = View.VISIBLE
-            btnReply.visibility = View.VISIBLE
-            btnGrammar.visibility = View.VISIBLE
-            btnVoice.visibility = View.VISIBLE
-            statusBarContainer.visibility = View.GONE
-        }
-    }
-
-    fun setLoading(loading: Boolean, message: String = "") {
-        if (loading) {
-            tvStatusMessage.text = message
-            statusProgress.visibility = View.VISIBLE
-            statusBarContainer.visibility = View.VISIBLE
-        } else {
-            statusBarContainer.visibility = View.GONE
-        }
-    }
-
-    fun showWordSuggestions(candidates: List<String>, onSelect: (String) -> Unit) {
-        suggestionsContainer.removeAllViews()
-        candidates.forEach { candidate ->
-            val chip = TextView(context).apply {
-                text = candidate
-                textSize = 14f
-                setTextColor(Color.WHITE)
-                setBackgroundResource(R.drawable.suggestion_chip_background)
-                gravity = Gravity.CENTER
-                setPadding(dpToPx(14), dpToPx(6), dpToPx(14), dpToPx(6))
-                val params = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dpToPx(34)).apply {
-                    rightMargin = dpToPx(6)
-                }
-                layoutParams = params
-
-                setOnClickListener {
-                    performKeyHaptic()
-                    onSelect(candidate)
-                    suggestionsContainer.removeAllViews()
-                }
-            }
-            suggestionsContainer.addView(chip)
-        }
-    }
-
-    fun showReplySuggestions(suggestions: List<ReplySuggestion>, onSelect: (ReplySuggestion) -> Unit) {
-        suggestionsContainer.removeAllViews()
-        suggestions.forEach { suggestion ->
-            val chip = TextView(context).apply {
-                text = "${suggestion.text}  (${suggestion.tone})"
-                textSize = 13f
-                setTextColor(Color.WHITE)
-                setBackgroundResource(R.drawable.suggestion_chip_background)
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dpToPx(12), dpToPx(6), dpToPx(12), dpToPx(6))
-                val params = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dpToPx(34)).apply {
-                    rightMargin = dpToPx(8)
-                }
-                layoutParams = params
-
-                setOnClickListener {
-                    performKeyHaptic()
-                    onSelect(suggestion)
-                    suggestionsContainer.removeAllViews()
-                }
-            }
-            suggestionsContainer.addView(chip)
-        }
-    }
-
-    fun showGrammarPreview(result: GrammarResult, onAccept: () -> Unit) {
-        suggestionsContainer.removeAllViews()
-        val chip = TextView(context).apply {
-            text = "✓ Apply: \"${result.naturalPhrasing}\""
-            textSize = 13f
-            setTextColor(ContextCompat.getColor(context, R.color.status_green))
-            setBackgroundResource(R.drawable.suggestion_chip_background)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpToPx(12), dpToPx(6), dpToPx(12), dpToPx(6))
-            val params = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dpToPx(34)).apply {
-                rightMargin = dpToPx(8)
-            }
-            layoutParams = params
-
-            setOnClickListener {
-                performKeyHaptic()
-                onAccept()
-                suggestionsContainer.removeAllViews()
-            }
-        }
-        suggestionsContainer.addView(chip)
-    }
-
-    // --- KEYPAD MATRIX RENDERING ---
-
-    private fun renderKeypad() {
-        keypadContainer.removeAllViews()
-
-        if (isSymbolsMode) {
-            renderSymbolsLayout()
-        } else {
-            renderQwertyLayout()
-        }
-    }
-
-    private fun renderQwertyLayout() {
-        // Number Row: 1 2 3 4 5 6 7 8 9 0
-        val numberRow = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
-        keypadContainer.addView(createKeyRow(numberRow, rowHeightDp = 38))
-
-        // Row 1: Q W E R T Y U I O P
-        val row1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
-        keypadContainer.addView(createKeyRow(row1))
-
-        // Row 2: A S D F G H J K L
-        val row2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
-        keypadContainer.addView(createKeyRow(row2, sidePaddingDp = 16))
-
-        // Row 3: Shift, Z X C V B N M, Backspace
-        val row3 = createRow3WithShiftAndBackspace()
-        keypadContainer.addView(row3)
-
-        // Row 4: ?123, Globe, Spacebar, Period, Enter/Send
-        val row4 = createBottomActionRow()
-        keypadContainer.addView(row4)
-    }
-
-    private fun renderSymbolsLayout() {
-        val numRow = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
-        keypadContainer.addView(createKeyRow(numRow, rowHeightDp = 38))
-
-        val symRow1 = listOf("@", "#", "$", "%", "&", "-", "+", "(", ")", "/")
-        keypadContainer.addView(createKeyRow(symRow1))
-
-        val symRow2 = listOf("*", "\"", "'", ":", ";", "!", "?", "\\", "~", "`")
-        keypadContainer.addView(createKeyRow(symRow2))
-
-        val symRow3 = listOf("<", ">", "{", "}", "[", "]", "=", "_", "|", "^")
-        val r3 = createKeyRow(symRow3)
-        keypadContainer.addView(r3)
-
-        val bottomRow = createBottomActionRow()
-        keypadContainer.addView(bottomRow)
-    }
-
-    private fun createKeyRow(
-        keys: List<String>,
-        rowHeightDp: Int = 44,
-        sidePaddingDp: Int = 0
-    ): LinearLayout {
-        val row = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dpToPx(sidePaddingDp), 0, dpToPx(sidePaddingDp), 0)
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dpToPx(rowHeightDp)).apply {
-                topMargin = dpToPx(3)
-            }
-        }
-
-        keys.forEach { keyStr ->
-            val displayChar = if (isShifted || isCapsLock) keyStr.uppercase() else keyStr
-            val keyBtn = Button(context).apply {
-                text = displayChar
+    fun showWords(list: List<String>) {
+        words.removeAllViews()
+        words.visibility = if (list.isEmpty()) GONE else VISIBLE
+        list.forEach { w ->
+            words.addView(TextView(context).apply {
+                text = w
                 textSize = 18f
-                setTextColor(ContextCompat.getColor(context, R.color.keyboard_text_primary))
-                setBackgroundResource(R.drawable.key_background)
-                isAllCaps = false
-                val params = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
-                    leftMargin = dpToPx(2)
-                    rightMargin = dpToPx(2)
-                }
-                layoutParams = params
-
-                setOnClickListener {
-                    performKeyHaptic()
-                    listener?.onCharacter(displayChar)
-                    if (isShifted && !isCapsLock) {
-                        isShifted = false
-                        renderKeypad()
-                    }
-                }
-            }
-            row.addView(keyBtn)
+                gravity = Gravity.CENTER
+                setTextColor(color(R.color.keyboard_text_primary))
+                onTap { listener.onWord(w) }
+            }, LayoutParams(0, MATCH_PARENT, 1f))
         }
-        return row
     }
 
-    private fun createRow3WithShiftAndBackspace(): LinearLayout {
-        val row = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dpToPx(44)).apply {
-                topMargin = dpToPx(3)
-            }
-        }
+    // --- Results panel -----------------------------------------------------------
 
-        // Shift Key with Double Tap Caps Lock
-        val shiftBtn = ImageButton(context).apply {
-            setImageResource(R.drawable.ic_shift)
-            val iconColor = when {
-                isCapsLock -> ContextCompat.getColor(context, R.color.primary)
-                isShifted -> ContextCompat.getColor(context, R.color.primary_light)
-                else -> Color.WHITE
-            }
-            setColorFilter(iconColor)
-            setBackgroundResource(R.drawable.key_background)
-            val params = LayoutParams(0, LayoutParams.MATCH_PARENT, 1.4f).apply {
-                leftMargin = dpToPx(2)
-                rightMargin = dpToPx(2)
-            }
-            layoutParams = params
+    fun showLoading(message: String) = showPanel { addText(message, 15f, R.color.keyboard_text_secondary) }
 
-            setOnClickListener {
-                performKeyHaptic()
-                val now = System.currentTimeMillis()
-                if (now - lastShiftTapTime < 400) {
-                    // Double tap: toggle Caps Lock
-                    isCapsLock = !isCapsLock
-                    isShifted = isCapsLock
-                } else {
-                    if (isCapsLock) {
-                        isCapsLock = false
-                        isShifted = false
-                    } else {
-                        isShifted = !isShifted
-                    }
-                }
-                lastShiftTapTime = now
-                renderKeypad()
-                listener?.onShiftToggle(isShifted, isCapsLock)
-            }
-        }
-        row.addView(shiftBtn)
-
-        // Middle keys: Z X C V B N M
-        val letters = listOf("z", "x", "c", "v", "b", "n", "m")
-        letters.forEach { char ->
-            val displayChar = if (isShifted || isCapsLock) char.uppercase() else char
-            val keyBtn = Button(context).apply {
-                text = displayChar
-                textSize = 18f
-                setTextColor(ContextCompat.getColor(context, R.color.keyboard_text_primary))
-                setBackgroundResource(R.drawable.key_background)
-                isAllCaps = false
-                val params = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
-                    leftMargin = dpToPx(2)
-                    rightMargin = dpToPx(2)
-                }
-                layoutParams = params
-
-                setOnClickListener {
-                    performKeyHaptic()
-                    listener?.onCharacter(displayChar)
-                    if (isShifted && !isCapsLock) {
-                        isShifted = false
-                        renderKeypad()
-                    }
-                }
-            }
-            row.addView(keyBtn)
-        }
-
-        // Backspace Key with Smooth Auto-Repeat on Hold
-        val backspaceBtn = ImageButton(context).apply {
-            setImageResource(R.drawable.ic_backspace)
-            setColorFilter(Color.WHITE)
-            setBackgroundResource(R.drawable.key_background)
-            val params = LayoutParams(0, LayoutParams.MATCH_PARENT, 1.4f).apply {
-                leftMargin = dpToPx(2)
-                rightMargin = dpToPx(2)
-            }
-            layoutParams = params
-
-            setOnTouchListener { _, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        performKeyHaptic()
-                        listener?.onDelete()
-                        isDeleting = true
-                        repeatHandler.postDelayed(deleteRepeatRunnable, 350)
-                        true
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        isDeleting = false
-                        repeatHandler.removeCallbacks(deleteRepeatRunnable)
-                        true
-                    }
-                    else -> false
-                }
-            }
-        }
-        row.addView(backspaceBtn)
-
-        return row
+    fun showMessage(message: String, retry: Boolean) = showPanel {
+        addText(message, 15f, R.color.status_amber)
+        if (retry) panelContent.addView(barButton(context.getString(R.string.try_again), true) { listener.onRetry() }.apply {
+            (layoutParams as LayoutParams).topMargin = dp(10)
+        })
     }
 
-    private fun createBottomActionRow(): LinearLayout {
-        val row = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dpToPx(44)).apply {
-                topMargin = dpToPx(3)
-            }
+    fun showResult(result: AssistResult, meaningLabel: String) = showPanel {
+        result.meaning?.let {
+            addText(meaningLabel, 12f, R.color.keyboard_text_secondary)
+            addText(it, 16f, R.color.keyboard_text_primary)
         }
+        result.notice?.let { addText(it, 13f, R.color.status_amber, top = 6) }
+        result.options.forEachIndexed { i, option -> panelContent.addView(card(option, i == 0)) }
+        if (result.options.isNotEmpty()) addText(context.getString(R.string.tap_to_insert), 12f, R.color.keyboard_text_secondary, top = 8)
+    }
 
-        // Symbols Toggle (?123 / ABC)
-        val symBtn = Button(context).apply {
-            text = if (isSymbolsMode) "ABC" else "?123"
+    fun isPanelOpen() = panel.visibility == VISIBLE
+
+    fun closePanel() {
+        panel.visibility = GONE
+        keys.visibility = VISIBLE
+    }
+
+    private fun showPanel(fill: () -> Unit) {
+        panelContent.removeAllViews()
+        panelContent.addView(TextView(context).apply {
+            text = context.getString(R.string.back_to_keys)
             textSize = 14f
-            setTextColor(ContextCompat.getColor(context, R.color.keyboard_text_primary))
-            setBackgroundResource(R.drawable.key_background)
-            isAllCaps = false
-            val params = LayoutParams(0, LayoutParams.MATCH_PARENT, 1.3f).apply {
-                leftMargin = dpToPx(2)
-                rightMargin = dpToPx(2)
-            }
-            layoutParams = params
-
-            setOnClickListener {
-                performKeyHaptic()
-                isSymbolsMode = !isSymbolsMode
-                renderKeypad()
-            }
-        }
-        row.addView(symBtn)
-
-        // Comma Key
-        val commaBtn = Button(context).apply {
-            text = ","
-            textSize = 18f
-            setTextColor(ContextCompat.getColor(context, R.color.keyboard_text_primary))
-            setBackgroundResource(R.drawable.key_background)
-            val params = LayoutParams(0, LayoutParams.MATCH_PARENT, 0.9f).apply {
-                leftMargin = dpToPx(2)
-                rightMargin = dpToPx(2)
-            }
-            layoutParams = params
-
-            setOnClickListener {
-                performKeyHaptic()
-                listener?.onCharacter(",")
-            }
-        }
-        row.addView(commaBtn)
-
-        // Spacebar Key
-        val spaceBtn = Button(context).apply {
-            text = "LangFlow"
-            textSize = 13f
-            setTextColor(ContextCompat.getColor(context, R.color.keyboard_text_secondary))
-            setBackgroundResource(R.drawable.key_background)
-            isAllCaps = false
-            val params = LayoutParams(0, LayoutParams.MATCH_PARENT, 4.2f).apply {
-                leftMargin = dpToPx(2)
-                rightMargin = dpToPx(2)
-            }
-            layoutParams = params
-
-            setOnClickListener {
-                performKeyHaptic()
-                listener?.onSpace()
-            }
-        }
-        row.addView(spaceBtn)
-
-        // Period Key
-        val dotBtn = Button(context).apply {
-            text = "."
-            textSize = 18f
-            setTextColor(ContextCompat.getColor(context, R.color.keyboard_text_primary))
-            setBackgroundResource(R.drawable.key_background)
-            val params = LayoutParams(0, LayoutParams.MATCH_PARENT, 0.9f).apply {
-                leftMargin = dpToPx(2)
-                rightMargin = dpToPx(2)
-            }
-            layoutParams = params
-
-            setOnClickListener {
-                performKeyHaptic()
-                listener?.onCharacter(".")
-            }
-        }
-        row.addView(dotBtn)
-
-        // Enter / Action Key
-        val enterBtn = ImageButton(context).apply {
-            setImageResource(R.drawable.ic_enter)
-            setColorFilter(Color.WHITE)
-            setBackgroundResource(R.drawable.action_key_background)
-            val params = LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f).apply {
-                leftMargin = dpToPx(2)
-                rightMargin = dpToPx(2)
-            }
-            layoutParams = params
-
-            setOnClickListener {
-                performKeyHaptic()
-                listener?.onEnter()
-            }
-        }
-        row.addView(enterBtn)
-
-        return row
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.primary_light))
+            setPadding(0, dp(6), dp(24), dp(10))
+            onTap { closePanel(); listener.onPanelClosed() }
+        }, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        fill()
+        keys.visibility = GONE
+        panel.visibility = VISIBLE
+        panel.scrollTo(0, 0)
     }
 
-    private fun performKeyHaptic() {
-        if (!isHapticEnabled) return
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator?.vibrate(VibrationEffect.createOneShot(15, VibrationEffect.DEFAULT_AMPLITUDE))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(15)
+    private fun addText(value: String, size: Float, colorId: Int, top: Int = 0) {
+        panelContent.addView(line(value, size, colorId), LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) })
+    }
+
+    private fun line(value: String, size: Float, colorId: Int) = TextView(context).apply {
+        text = value
+        textSize = size
+        setTextColor(color(colorId))
+    }
+
+    private fun card(option: AssistOption, best: Boolean) = LinearLayout(context).apply {
+        orientation = VERTICAL
+        setPadding(dp(12), dp(9), dp(12), dp(10))
+        background = rounded(R.color.keyboard_key_bg, R.color.keyboard_key_pressed, 10, if (best) R.color.primary_light else null)
+        layoutParams = LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) }
+        addView(line(option.label, 12f, R.color.primary_light).apply { typeface = Typeface.DEFAULT_BOLD })
+        addView(line(option.text, 16f, R.color.keyboard_text_primary))
+        addView(line(option.meaning ?: context.getString(R.string.no_meaning), 14f, R.color.keyboard_text_secondary))
+        option.warnings.forEach { addView(line(it, 13f, R.color.status_amber)) }
+        onTap { listener.onOption(option) }
+    }
+
+    // --- Keys --------------------------------------------------------------------
+
+    private fun buildKeys() {
+        keys.removeAllViews()
+        letterKeys.clear()
+        row("1234567890".map { it.toString() })
+        if (symbols) {
+            row(listOf("@", "#", "₹", "%", "&", "-", "+", "(", ")", "/"))
+            row(listOf("*", "\"", "'", ":", ";", "!", "?", "=", "_", "~"))
+            row(listOf("<", ">", "[", "]", "{", "}", "|", "\\", "$"), end = deleteKey())
+        } else {
+            row("qwertyuiop".map { it.toString() })
+            row("asdfghjkl".map { it.toString() }, side = 16)
+            row("zxcvbnm".map { it.toString() }, start = shiftKey(), end = deleteKey())
+        }
+        bottomRow()
+        updateLetters()
+    }
+
+    private fun newRow(side: Int = 0) = LinearLayout(context).apply {
+        setPadding(dp(side), 0, dp(side), 0)
+        keys.addView(this, LayoutParams(MATCH_PARENT, dp(KEY_HEIGHT)))
+    }
+
+    private fun LinearLayout.key(view: View, weight: Float) = addView(view, LayoutParams(0, MATCH_PARENT, weight).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
+
+    private fun row(labels: List<String>, side: Int = 0, start: View? = null, end: View? = null) = newRow(side).apply {
+        start?.let { key(it, 1.4f) }
+        labels.forEach { l -> key(textKey(l).also { if (l[0].isLetter()) letterKeys += it }, 1f) }
+        end?.let { key(it, 1.4f) }
+    }
+
+    private fun bottomRow() = newRow().apply {
+        key(textKey(if (symbols) "ABC" else "?123", 14f) { symbols = !symbols; buildKeys() }, 1.4f)
+        key(icon(R.drawable.ic_globe, R.string.next_keyboard, R.color.keyboard_key_bg) { listener.onNextKeyboard() }, 1.1f)
+        key(textKey(","), 0.9f)
+        key(textKey(context.getString(R.string.space), 13f) { listener.onText(" ") }, 4f)
+        key(textKey("."), 0.9f)
+        key(icon(R.drawable.ic_enter, R.string.enter, R.color.primary_dark) { listener.onEnter() }, 1.4f)
+    }
+
+    private fun textKey(label: String, size: Float = 20f, action: (() -> Unit)? = null) = TextView(context).apply {
+        text = label
+        textSize = size
+        gravity = Gravity.CENTER
+        setTextColor(color(R.color.keyboard_text_primary))
+        background = rounded(R.color.keyboard_key_bg, R.color.keyboard_key_pressed, 6)
+        onTap(action ?: {
+            listener.onText(text.toString())
+            if (shift == Shift.ONCE) { shift = Shift.OFF; updateLetters() }
+        })
+    }
+
+    private fun shiftKey() = icon(R.drawable.ic_shift, R.string.shift, R.color.keyboard_key_bg) {
+        val now = System.currentTimeMillis()
+        shift = when {
+            shift == Shift.LOCK -> Shift.OFF
+            now - lastShiftTap < 400 -> Shift.LOCK
+            shift == Shift.ONCE -> Shift.OFF
+            else -> Shift.ONCE
+        }
+        lastShiftTap = now
+        updateLetters()
+    }.also { shiftView = it }
+
+    /** Relabels the keys instead of rebuilding them, so fast typing never hits a key that is being replaced. */
+    private fun updateLetters() {
+        letterKeys.forEach { it.text = if (shift == Shift.OFF) it.text.toString().lowercase() else it.text.toString().uppercase() }
+        shiftView?.setColorFilter(color(if (shift == Shift.OFF) R.color.keyboard_text_primary else if (shift == Shift.ONCE) R.color.primary_light else R.color.status_amber))
+    }
+
+    private fun deleteKey() = icon(R.drawable.ic_backspace, R.string.delete, R.color.keyboard_key_bg) {}.apply {
+        setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { v.isPressed = true; tick(v); listener.onDelete(); repeat.postDelayed(deleteAgain, 380) }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; repeat.removeCallbacks(deleteAgain) }
             }
-        } catch (e: Exception) {
-            // Ignore
+            true
         }
     }
 
-    private fun dpToPx(dp: Int): Int {
-        return (dp * context.resources.displayMetrics.density).toInt()
+    private fun icon(image: Int, description: Int, back: Int?, action: () -> Unit) = ImageButton(context).apply {
+        setImageResource(image)
+        contentDescription = context.getString(description)
+        background = back?.let { rounded(it, R.color.keyboard_key_pressed, 6) }
+        onTap(action)
+    }
+
+    // --- Helpers -------------------------------------------------------------------
+
+    private fun View.onTap(action: () -> Unit) = setOnClickListener { tick(it); action() }
+    private fun tick(v: View) { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
+    private fun color(id: Int) = context.getColor(id)
+    private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun rounded(normal: Int, pressed: Int, radius: Int, border: Int? = null): StateListDrawable {
+        fun shape(c: Int) = GradientDrawable().apply {
+            setColor(color(c)); cornerRadius = dp(radius).toFloat()
+            border?.let { setStroke(dp(1), color(it)) }
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), shape(pressed))
+            addState(intArrayOf(), shape(normal))
+        }
+    }
+
+    private companion object {
+        const val KEY_HEIGHT = 50
+        const val PANEL_HEIGHT = 330
     }
 }

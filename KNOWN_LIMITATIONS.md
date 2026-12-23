@@ -1,18 +1,13 @@
-# LangFlow Platform Compatibility & Known Limitations
+# Known limitations
 
-## Platform Matrix
+- **No AI is 100% right.** That is why every option shows its meaning and number changes are flagged. Read it before you send it.
+- Without an AI key only plain translation works. Replies are then general ones and are labelled as such.
+- Free AI keys allow only a few requests per minute. When the limit is reached the app says so.
+- AI companies retire models. If answers stop, set a current model name in `.env`.
+- Translation uses Google Translate's public web address, which has no guarantee. Without it the Hindi check under each option is missing, and the app says so.
+- WhatsApp on Android does not let a keyboard read chat bubbles. The message must be copied first.
+- The server has no login. Anyone on the same Wi-Fi can use it, so do not run it on public Wi-Fi or open it to the internet without protection.
+- iOS and macOS folders, and `windows/LangFlowIME`, are unfinished sketches. They do not work.
 
-| Feature | Android | iOS | Windows (TSF) | macOS (IMK) |
-|---|---|---|---|---|
-| Local Normal Typing | Supported | Supported | Supported | Supported |
-| AI Translation Toolbar | Supported | Supported (Full Access) | Supported | Supported |
-| Context-Aware AI Reply | Supported | Supported | Supported | Supported |
-| Tone Rewriter & Grammar | Supported | Supported | Supported | Supported |
-| Selection Replacement | Full via InputConnection | Supported via Proxy | Supported via TSF Range | Supported via IMK Range |
-| Password Isolation | Enforced (EditorInfo) | Enforced (SecureText) | Enforced | Enforced |
-| Automatic Message Send | **Strictly Prohibited** | **Strictly Prohibited** | **Strictly Prohibited** | **Strictly Prohibited** |
-
-## Platform Specific Limitations
-- **iOS Memory Cap**: Custom Keyboard Extensions on iOS are constrained by Apple to ~30MB-48MB of RAM. Heavy background parsing or image processing is prohibited.
-- **iOS Full Access**: Third-party keyboards cannot access network sockets unless the user explicitly grants "Allow Full Access" in Settings.
-- **Android Samsung OneUI/MIUI aggressive battery savers**: Users must disable aggressive battery optimization for the IME service to ensure rapid wake-up.
+## What is sent where
+Only the text you use with Reply or Improve is sent: to your server, from there to the AI company whose key you use, and to Google Translate. Normal typing is not sent. The server log and database store lengths and timings, not the text. Free AI plans may use text to improve their products, so do not use them for confidential messages.

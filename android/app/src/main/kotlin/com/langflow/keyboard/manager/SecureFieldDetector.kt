@@ -42,30 +42,13 @@ object SecureFieldDetector {
             }
         }
 
-        // Check for No Suggestions or Private flags combined with sensitive contexts
-        val flags = inputType and InputType.TYPE_MASK_FLAGS
-        val isNoSuggestions = (flags and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0
-
-        // Additional heuristic check on field name or hint text if present (e.g. credit card, cvv, otp)
-        val fieldName = (info.fieldName ?: "").lowercase()
-        val hintText = (info.hintText ?: "").toString().lowercase()
-        val sensitiveKeywords = listOf("password", "passwd", "pin", "cvv", "cvc", "otp", "secret", "token", "creditcard", "cardnumber")
-
-        if (sensitiveKeywords.any { fieldName.contains(it) || hintText.contains(it) }) {
-            return true
-        }
-
-        return false
+        val names = (info.fieldName ?: "").lowercase() + " " + (info.hintText ?: "").toString().lowercase()
+        return looksSensitive(names)
     }
 
-    /**
-     * Checks if standard text suggestions should be enabled for this input field.
-     */
-    fun isSuggestionsAllowed(info: EditorInfo?): Boolean {
-        if (isSecureField(info)) return false
-        if (info == null) return true
+    private val longWords = listOf("password", "passwd", "passcode", "secret", "otp", "cvv", "cvc", "mpin", "upipin", "creditcard", "credit card", "cardnumber", "card number")
+    private val shortWords = Regex("(^|[^a-z])pin([^a-z]|$)")
 
-        val flags = info.inputType and InputType.TYPE_MASK_FLAGS
-        return (flags and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) == 0
-    }
+    /** "pin" must stand alone: "opinion" and "shipping" contain "pin" but are not secret. */
+    fun looksSensitive(names: String): Boolean = longWords.any { names.contains(it) } || shortWords.containsMatchIn(names)
 }

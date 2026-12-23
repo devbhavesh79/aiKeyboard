@@ -1,45 +1,11 @@
-# LangFlow Android Implementation & Architecture
+# Android
 
-## Architecture Overview
-LangFlow on Android is built as a genuine Android Input Method Service (IME), strictly complying with Android InputMethod Framework (IMF) standards.
+A normal Android keyboard (`InputMethodService`) without external libraries. Main files:
 
-### Manifest Registration
-```xml
-<service
-    android:name=".ime.LangFlowIME"
-    android:label="@string/ime_name"
-    android:permission="android.permission.BIND_INPUT_METHOD"
-    android:exported="true">
-    <intent-filter>
-        <action android:name="android.view.InputMethod" />
-    </intent-filter>
-    <meta-data
-        android:name="android.view.im"
-        android:resource="@xml/method" />
-</service>
-```
+- `ime/LangFlowIME.kt`: Reply, Improve, Undo, voice. Answers that arrive after you changed the text or app are dropped.
+- `ime/KeyboardView.kt`: keys, top bar, answers panel
+- `manager/InputConnectionManager.kt`: reads and replaces text; Enter makes a new line when the app asks for it
+- `manager/SecureFieldDetector.kt`: hides the AI bar in password, PIN and OTP fields
+- `client/AssistClient.kt`: talks to your server; refuses unencrypted http outside your own network
 
-### Lifecycle Implementation
-- `onCreate()`: Initializes in-memory dictionary cache, haptic engines, and API client.
-- `onStartInputView(info: EditorInfo, restarting: Boolean)`:
-  - Inspects `EditorInfo.inputType`.
-  - Determines if the current field is a password, PIN, or sensitive field:
-    ```kotlin
-    val isPassword = variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                     variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                     variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-    ```
-  - When `isPassword == true`, the AI Toolbar is locked and no remote actions are permitted.
-- `onFinishInputView()`: Cancels any active network jobs to save battery and network bandwidth.
-- `onDestroy()`: Tears down coroutine scopes and releases cached bitmap buffers.
-
-### Text Insertion & Undo Mechanics
-1. **Normal Typing**: Uses `ic.commitText(char, 1)` and `ic.deleteSurroundingText(1, 0)`.
-2. **Context Retrieval**:
-   - `ic.getSelectedText(0)` if user highlighted a specific segment.
-   - `ic.getTextBeforeCursor(250, 0)` for sentence/draft context.
-3. **Cursor-Aware Replacement**:
-   - Wraps replacement inside `ic.beginBatchEdit()` and `ic.endBatchEdit()`.
-   - Records replacement snapshot in `undoStack`.
-   - Replaces selection or draft text with translated/rewritten text.
-4. **Undo**: Pops previous snapshot and restores original characters.
+Build: `gradle assembleDebug` in `android/`, or the GitHub Actions workflow.

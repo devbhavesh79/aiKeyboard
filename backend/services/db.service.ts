@@ -24,7 +24,7 @@ export class DbService {
     if (!fs.existsSync(dbDir)) {
       fs.mkdirSync(dbDir, { recursive: true });
     }
-    const dbPath = path.join(dbDir, 'langflow.db');
+    const dbPath = process.env.AI_KEYBOARD_DB || path.join(dbDir, 'langflow.db');
     this.db = new DatabaseSync(dbPath);
 
     this.initDatabase();
