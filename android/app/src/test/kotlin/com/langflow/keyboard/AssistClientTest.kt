@@ -5,14 +5,15 @@ import com.langflow.keyboard.client.AssistException
 import com.langflow.keyboard.client.AssistResult
 import com.langflow.keyboard.manager.CopiedMessage
 import com.langflow.keyboard.manager.ownAnswer
-import com.sun.net.httpserver.HttpServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
-import java.net.InetSocketAddress
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 
 class AssistClientTest {
     @Test fun chatTextIsNeverSentUnencryptedOverTheInternet() {
@@ -42,21 +43,24 @@ class AssistClientTest {
     private fun data(meaning: String) = """{"meaning":"अर्थ","notice":null,"options":[${option.format(meaning)}]}"""
 
     @Test fun theMeaningIsShownBeforeTheRepliesAreReady() {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { x ->
-            x.requestBody.readBytes()
-            x.responseHeaders.add("Content-Type", "application/x-ndjson; charset=utf-8")
-            x.sendResponseHeaders(200, 0)
-            for (line in listOf("""{"stage":"quick","meaning":"अर्थ","translation":null}""", """{"stage":"options","data":${data("null")}}""", """{"stage":"done","data":${data("\"ज़रूर।\"")}}""")) {
-                x.responseBody.write((line + "\n").toByteArray()); x.responseBody.flush(); Thread.sleep(200)
+        // A tiny web server made with a plain socket: Android's unit tests do not have com.sun.net.httpserver.
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val lines = listOf("""{"stage":"quick","meaning":"अर्थ","translation":null}""", """{"stage":"options","data":${data("null")}}""", """{"stage":"done","data":${data("\"ज़रूर।\"")}}""")
+        thread(isDaemon = true) {
+            server.accept().use { socket ->
+                val request = socket.getInputStream().buffered()
+                var head = ""
+                while (!head.endsWith("\r\n\r\n")) head += request.read().toChar()
+                repeat(Regex("(?i)content-length: (\\d+)").find(head)!!.groupValues[1].toInt()) { request.read() }
+                val out = socket.getOutputStream()
+                out.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson; charset=utf-8\r\nConnection: close\r\n\r\n".toByteArray())
+                for (line in lines) { out.write((line + "\n").toByteArray()); out.flush(); Thread.sleep(200) }
             }
-            x.close()
         }
-        server.start()
         try {
             val start = System.currentTimeMillis()
             val seen = ArrayList<Pair<AssistResult, Long>>()
-            val end = AssistClient("http://127.0.0.1:${server.address.port}", "en", "hi").reply("Can you come?", "") { seen += it to System.currentTimeMillis() - start }
+            val end = AssistClient("http://127.0.0.1:${server.localPort}", "en", "hi").reply("Can you come?", "") { seen += it to System.currentTimeMillis() - start }
             val total = System.currentTimeMillis() - start
             assertEquals(2, seen.size)
             assertEquals("अर्थ", seen[0].first.meaning)
@@ -65,7 +69,7 @@ class AssistClientTest {
             assertTrue("first part after ${seen[0].second} of $total ms", seen[0].second < total - 300)
             assertEquals("ज़रूर।", end.options[0].meaning)
             assertTrue(end.done)
-        } finally { server.stop(0) }
+        } finally { server.close() }
     }
 
     @Test fun aBrokenOffOrFailedAnswerIsReported() {
