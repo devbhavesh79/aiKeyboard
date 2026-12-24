@@ -2,14 +2,12 @@ package com.langflow.keyboard.ime
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
-import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -29,59 +27,63 @@ import com.langflow.keyboard.client.AssistResult
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility", "SetTextI18n")
 class KeyboardView(context: Context, private val listener: Listener) : LinearLayout(context) {
 
-    interface Listener {
-        fun onText(text: String)
-        fun onDelete()
-        fun onEnter()
+    interface Listener : KeypadView.Listener {
+        override fun onPreviewChanged() {}
         fun onReply()
         fun onImprove()
         fun onUndo()
         fun onVoice()
         fun onSettings()
-        fun onNextKeyboard()
         fun onOption(option: AssistOption)
         fun onPanelClosed()
         fun onRetry()
         fun onWord(word: String)
     }
 
-    private enum class Shift { OFF, ONCE, LOCK }
-
-    private var shift = Shift.OFF
-    private var lastShiftTap = 0L
-    private var symbols = false
-    private var shiftView: ImageButton? = null
-
     private val bar = LinearLayout(context)
     private val words = LinearLayout(context)
-    private val keys = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(2), dp(4), dp(2), dp(6)) }
+    /** Typing goes straight to the keyboard service; only the letter above the finger is handled here. */
+    private val keys = KeypadView(context, object : KeypadView.Listener by listener {
+        override fun onPreviewChanged() = invalidate()
+    })
     private val panelContent = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(12)) }
     private val panel = ScrollView(context).apply { addView(panelContent); visibility = GONE }
-    private val letterKeys = mutableListOf<TextView>()
 
-    private val repeat = Handler(Looper.getMainLooper())
-    private val deleteAgain = object : Runnable {
-        override fun run() { listener.onDelete(); repeat.postDelayed(this, 55) }
+    private val wordViews = List(3) { i ->
+        TextView(context).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            textSize = 17f
+            if (i == 1) typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(if (i == 1) R.color.keyboard_text_primary else R.color.keyboard_text_secondary))
+            onTap { if (text.isNotEmpty()) listener.onWord(text.toString()) }
+            words.addView(this, LayoutParams(0, MATCH_PARENT, 1f))
+        }
     }
 
     init {
         orientation = VERTICAL
         setBackgroundColor(color(R.color.keyboard_bg))
-        addView(bar, LayoutParams(MATCH_PARENT, dp(48)))
-        addView(words, LayoutParams(MATCH_PARENT, dp(40)))
+        addView(bar, LayoutParams(MATCH_PARENT, dp(46)))
+        addView(words, LayoutParams(MATCH_PARENT, dp(38)))
         val body = FrameLayout(context)
+        body.setPadding(0, dp(2), 0, dp(6))
         body.addView(keys, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         body.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, dp(PANEL_HEIGHT)))
         addView(body, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         words.visibility = GONE
         buildBar()
-        buildKeys()
     }
 
-    override fun onDetachedFromWindow() {
-        repeat.removeCallbacks(deleteAgain)
-        super.onDetachedFromWindow()
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        keys.drawPreview(canvas, ((keys.parent as View).top + keys.top).toFloat())
     }
+
+    fun setAutoCapital(on: Boolean) = keys.setAutoCapital(on)
+
+    /** A new text field was opened. */
+    fun startTyping() { keys.reset(); keys.showLetters() }
 
     // --- Top bar ---------------------------------------------------------------
 
@@ -111,24 +113,18 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     /** In password, PIN and OTP fields the AI bar disappears completely. */
     fun setSecure(secure: Boolean) {
         closePanel()
+        keys.previewsAllowed = !secure
         bar.visibility = if (secure) GONE else VISIBLE
-        showWords(emptyList())
     }
 
     // --- On-device word suggestions --------------------------------------------
 
+    /** The strip keeps its place while typing, so the keys never jump under the fingers. */
+    fun setSuggestions(on: Boolean) { words.visibility = if (on) VISIBLE else GONE; showWords(emptyList()) }
+
+    /** Best word in the middle, as on other keyboards. */
     fun showWords(list: List<String>) {
-        words.removeAllViews()
-        words.visibility = if (list.isEmpty()) GONE else VISIBLE
-        list.forEach { w ->
-            words.addView(TextView(context).apply {
-                text = w
-                textSize = 18f
-                gravity = Gravity.CENTER
-                setTextColor(color(R.color.keyboard_text_primary))
-                onTap { listener.onWord(w) }
-            }, LayoutParams(0, MATCH_PARENT, 1f))
-        }
+        listOf(1, 0, 2).forEachIndexed { n, place -> wordViews[place].text = list.getOrElse(n) { "" } }
     }
 
     // --- Results panel -----------------------------------------------------------
@@ -170,6 +166,7 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
             onTap { closePanel(); listener.onPanelClosed() }
         }, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         fill()
+        keys.reset()
         keys.visibility = GONE
         panel.visibility = VISIBLE
         panel.scrollTo(0, 0)
@@ -195,87 +192,6 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
         addView(line(option.meaning ?: context.getString(R.string.no_meaning), 14f, R.color.keyboard_text_secondary))
         option.warnings.forEach { addView(line(it, 13f, R.color.status_amber)) }
         onTap { listener.onOption(option) }
-    }
-
-    // --- Keys --------------------------------------------------------------------
-
-    private fun buildKeys() {
-        keys.removeAllViews()
-        letterKeys.clear()
-        row("1234567890".map { it.toString() })
-        if (symbols) {
-            row(listOf("@", "#", "₹", "%", "&", "-", "+", "(", ")", "/"))
-            row(listOf("*", "\"", "'", ":", ";", "!", "?", "=", "_", "~"))
-            row(listOf("<", ">", "[", "]", "{", "}", "|", "\\", "$"), end = deleteKey())
-        } else {
-            row("qwertyuiop".map { it.toString() })
-            row("asdfghjkl".map { it.toString() }, side = 16)
-            row("zxcvbnm".map { it.toString() }, start = shiftKey(), end = deleteKey())
-        }
-        bottomRow()
-        updateLetters()
-    }
-
-    private fun newRow(side: Int = 0) = LinearLayout(context).apply {
-        setPadding(dp(side), 0, dp(side), 0)
-        keys.addView(this, LayoutParams(MATCH_PARENT, dp(KEY_HEIGHT)))
-    }
-
-    private fun LinearLayout.key(view: View, weight: Float) = addView(view, LayoutParams(0, MATCH_PARENT, weight).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
-
-    private fun row(labels: List<String>, side: Int = 0, start: View? = null, end: View? = null) = newRow(side).apply {
-        start?.let { key(it, 1.4f) }
-        labels.forEach { l -> key(textKey(l).also { if (l[0].isLetter()) letterKeys += it }, 1f) }
-        end?.let { key(it, 1.4f) }
-    }
-
-    private fun bottomRow() = newRow().apply {
-        key(textKey(if (symbols) "ABC" else "?123", 14f) { symbols = !symbols; buildKeys() }, 1.4f)
-        key(icon(R.drawable.ic_globe, R.string.next_keyboard, R.color.keyboard_key_bg) { listener.onNextKeyboard() }, 1.1f)
-        key(textKey(","), 0.9f)
-        key(textKey(context.getString(R.string.space), 13f) { listener.onText(" ") }, 4f)
-        key(textKey("."), 0.9f)
-        key(icon(R.drawable.ic_enter, R.string.enter, R.color.primary_dark) { listener.onEnter() }, 1.4f)
-    }
-
-    private fun textKey(label: String, size: Float = 20f, action: (() -> Unit)? = null) = TextView(context).apply {
-        text = label
-        textSize = size
-        gravity = Gravity.CENTER
-        setTextColor(color(R.color.keyboard_text_primary))
-        background = rounded(R.color.keyboard_key_bg, R.color.keyboard_key_pressed, 6)
-        onTap(action ?: {
-            listener.onText(text.toString())
-            if (shift == Shift.ONCE) { shift = Shift.OFF; updateLetters() }
-        })
-    }
-
-    private fun shiftKey() = icon(R.drawable.ic_shift, R.string.shift, R.color.keyboard_key_bg) {
-        val now = System.currentTimeMillis()
-        shift = when {
-            shift == Shift.LOCK -> Shift.OFF
-            now - lastShiftTap < 400 -> Shift.LOCK
-            shift == Shift.ONCE -> Shift.OFF
-            else -> Shift.ONCE
-        }
-        lastShiftTap = now
-        updateLetters()
-    }.also { shiftView = it }
-
-    /** Relabels the keys instead of rebuilding them, so fast typing never hits a key that is being replaced. */
-    private fun updateLetters() {
-        letterKeys.forEach { it.text = if (shift == Shift.OFF) it.text.toString().lowercase() else it.text.toString().uppercase() }
-        shiftView?.setColorFilter(color(if (shift == Shift.OFF) R.color.keyboard_text_primary else if (shift == Shift.ONCE) R.color.primary_light else R.color.status_amber))
-    }
-
-    private fun deleteKey() = icon(R.drawable.ic_backspace, R.string.delete, R.color.keyboard_key_bg) {}.apply {
-        setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { v.isPressed = true; tick(v); listener.onDelete(); repeat.postDelayed(deleteAgain, 380) }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; repeat.removeCallbacks(deleteAgain) }
-            }
-            true
-        }
     }
 
     private fun icon(image: Int, description: Int, back: Int?, action: () -> Unit) = ImageButton(context).apply {
@@ -304,7 +220,6 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     }
 
     private companion object {
-        const val KEY_HEIGHT = 50
         const val PANEL_HEIGHT = 330
     }
 }

@@ -1,0 +1,7 @@
+words_en.txt is derived from wordfreq by Robyn Speer (https://github.com/rspeer/wordfreq),
+word frequency data licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+Changes: filtered, shortened to a ranked list. The derived list is shared under the same licence.
+
+wordfreq builds on: Google Books Ngrams (http://books.google.com/ngrams), the Leeds Internet Corpus,
+Wikipedia, ParaCrawl and OPUS OpenSubtitles 2018 (http://www.opensubtitles.org/).
+words_en.txt was shortened and filtered. words_hinglish.txt was written for this app.

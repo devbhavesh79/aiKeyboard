@@ -7,6 +7,7 @@
 - Translation uses Google Translate's public web address, which has no guarantee. Without it the Hindi check under each option is missing, and the app says so.
 - WhatsApp on Android does not let a keyboard read chat bubbles. The message must be copied first.
 - On your PC the server is open to everyone on the same Wi-Fi, unless you set `ACCESS_CODE` in `.env`. Online it always needs the code (see DEPLOYMENT.md).
+- The Android keyboard suggests words but has no swipe typing and no automatic correction.
 - iOS and macOS folders, and `windows/LangFlowIME`, are unfinished sketches. They do not work.
 
 ## What is sent where

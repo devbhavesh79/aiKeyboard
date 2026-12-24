@@ -3,6 +3,7 @@ package com.langflow.keyboard
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import com.langflow.keyboard.manager.FieldText
 import com.langflow.keyboard.manager.InputConnectionManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -52,9 +53,9 @@ class InputConnectionManagerTest {
 
     @Test fun deleteRemovesAWholeEmojiOrTheSelection() {
         val f = Field("ok😀")
-        editor.delete(f.connection); assertEquals("ok", f.text)
+        editor.delete(f.connection, false); assertEquals("ok", f.text)
         val g = Field("hello", 1, 4)
-        editor.delete(g.connection); assertEquals("ho", g.text)
+        editor.delete(g.connection, true); assertEquals("ho", g.text)
     }
 
     @Test fun enterNeverSendsWhenTheAppAskedForANewLine() {
@@ -62,5 +63,11 @@ class InputConnectionManagerTest {
         assertNull(InputConnectionManager.enterAction(EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION, multi))
         assertNull(InputConnectionManager.enterAction(0, multi))
         assertEquals(EditorInfo.IME_ACTION_SEARCH, InputConnectionManager.enterAction(EditorInfo.IME_ACTION_SEARCH, InputType.TYPE_CLASS_TEXT))
+    }
+
+    @Test fun cursorMovesOverWholeEmojiAndStopsAtTheEnds() {
+        val t = FieldText("a😀b", "", "c")
+        assertEquals(3, t.cursorAfter(-1)); assertEquals(1, t.cursorAfter(-2))
+        assertEquals(0, t.cursorAfter(-9)); assertEquals(5, t.cursorAfter(9))
     }
 }

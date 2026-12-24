@@ -14,9 +14,11 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import com.langflow.keyboard.R
 import com.langflow.keyboard.client.AssistClient
 import com.langflow.keyboard.client.AssistException
+import com.langflow.keyboard.manager.PredictorStore
 import com.langflow.keyboard.manager.SettingsManager
 import com.langflow.keyboard.model.LanguageOption
 import kotlin.concurrent.thread
@@ -42,6 +44,10 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.enable).setOnClickListener { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         findViewById<Button>(R.id.select).setOnClickListener { inputMethods().showInputMethodPicker() }
         findViewById<Button>(R.id.connect).setOnClickListener { saveAndTest() }
+        findViewById<Button>(R.id.forget_words).setOnClickListener {
+            PredictorStore.forget(this)
+            Toast.makeText(this, R.string.words_forgotten, Toast.LENGTH_SHORT).show()
+        }
         languageSpinner(R.id.reply_language, settings.replyLanguage) { settings.replyLanguage = it }
         languageSpinner(R.id.meaning_language, settings.meaningLanguage) { settings.meaningLanguage = it }
 

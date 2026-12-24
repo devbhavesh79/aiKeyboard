@@ -8,6 +8,14 @@ import android.view.inputmethod.InputConnection
 /** Text around the cursor, exactly as it is in the app (not trimmed). */
 data class FieldText(val before: String, val selected: String, val after: String) {
     val full: String get() = before + selected + after
+
+    /** Cursor position after moving over whole characters, so an emoji is never cut in half. */
+    fun cursorAfter(steps: Int): Int {
+        val start = before.length
+        val left = full.codePointCount(0, start)
+        val total = full.codePointCount(0, full.length)
+        return full.offsetByCodePoints(0, (left + steps).coerceIn(0, total))
+    }
 }
 
 /** Reads and changes the text field of the app the user is typing in. */
@@ -42,11 +50,15 @@ class InputConnectionManager {
         }
     }
 
-    fun delete(ic: InputConnection) {
-        if (!ic.getSelectedText(0).isNullOrEmpty()) ic.commitText("", 1)
-        else if (!ic.deleteSurroundingTextInCodePoints(1, 0)) { // whole emoji, not half of one
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+    /** Does not ask the app anything first, so holding the delete key stays smooth. */
+    fun delete(ic: InputConnection, hasSelection: Boolean, plainKeys: Boolean = false) {
+        when {
+            hasSelection -> ic.commitText("", 1)
+            plainKeys -> {
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            }
+            else -> ic.deleteSurroundingTextInCodePoints(1, 0) // a whole emoji, not half of one
         }
     }
 

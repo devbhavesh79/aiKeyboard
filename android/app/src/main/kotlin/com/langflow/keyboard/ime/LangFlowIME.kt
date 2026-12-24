@@ -8,6 +8,8 @@ import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.text.InputType
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -17,11 +19,14 @@ import com.langflow.keyboard.client.AssistClient
 import com.langflow.keyboard.client.AssistException
 import com.langflow.keyboard.client.AssistOption
 import com.langflow.keyboard.client.AssistResult
+import com.langflow.keyboard.manager.FieldText
 import com.langflow.keyboard.manager.InputConnectionManager
+import com.langflow.keyboard.manager.PredictorStore
 import com.langflow.keyboard.manager.SecureFieldDetector
 import com.langflow.keyboard.manager.SettingsManager
 import com.langflow.keyboard.manager.VoiceInputManager
 import com.langflow.keyboard.manager.WordSuggestions
+import com.langflow.keyboard.manager.WordTracker
 import com.langflow.keyboard.model.LanguageOption
 import com.langflow.keyboard.ui.MainActivity
 import java.util.concurrent.Executors
@@ -43,6 +48,11 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
     private val editor = InputConnectionManager()
     private lateinit var settings: SettingsManager
     private lateinit var voice: VoiceInputManager
+    private lateinit var words: PredictorStore
+    private val tracker = WordTracker()
+    private var suggestionsAllowed = false
+    private var learningAllowed = false
+    private var pickedWord = false // the last thing typed was a tapped suggestion and its space
 
     private var view: KeyboardView? = null
     private var secure = false
@@ -50,23 +60,47 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
     private var request: Request? = null   // the newest one; answers to older ones are ignored
     private var lastChange: Change? = null
 
+    private val memory = TypingMemory()
+    private var selStart = 0
+    private var selEnd = 0
+    private var lastEdit = 0L
+    private var cursorField: FieldText? = null
+    private var cursorOffset = 0 // where the text we could read starts inside the whole field
+
     override fun onCreate() {
         super.onCreate()
         settings = SettingsManager(this)
         voice = VoiceInputManager(this)
+        words = PredictorStore(this).also { it.load() }
     }
 
-    override fun onCreateInputView(): View = KeyboardView(this, this).also { view = it; it.setSecure(secure) }
+    override fun onCreateInputView(): View = KeyboardView(this, this).also { view = it; it.setSuggestions(suggestionsAllowed); it.setSecure(secure) }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        selStart = info?.initialSelStart ?: 0
+        selEnd = info?.initialSelEnd ?: 0
+        settle(0)
         val nowSecure = SecureFieldDetector.isSecureField(info)
         // Some apps restart input after every change; keep the open answers unless the field really changed.
-        if (restarting && nowSecure == secure && info?.packageName == app) return
+        if (restarting && nowSecure == secure && info?.packageName == app) { tracker.lost(); return }
         secure = nowSecure
         app = info?.packageName
         request = null
         lastChange = null
+        memory.forget()
+        tracker.lost()
+        val type = info?.inputType ?: 0
+        val variation = type and InputType.TYPE_MASK_VARIATION
+        suggestionsAllowed = !secure && type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+            type and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS == 0 &&
+            variation != InputType.TYPE_TEXT_VARIATION_URI && variation != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS && variation != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        // Private chats and incognito tabs ask keyboards not to learn.
+        learningAllowed = suggestionsAllowed && (info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
+        pickedWord = false
+        words.forgetIfAsked()
+        view?.setSuggestions(suggestionsAllowed)
+        view?.startTyping()
         view?.setSecure(secure)
     }
 
@@ -74,33 +108,141 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
         super.onFinishInputView(finishingInput)
         request = null
         voice.stopListening()
+        words.save()
         view?.closePanel()
     }
 
     override fun onDestroy() {
         voice.stopListening()
+        main.removeCallbacksAndMessages(null)
         background.shutdownNow()
+        words.close()
         super.onDestroy()
     }
 
     // --- Typing --------------------------------------------------------------------
 
-    override fun onText(text: String) { currentInputConnection?.commitText(text, 1); suggestWords() }
-    override fun onDelete() { currentInputConnection?.let(editor::delete); suggestWords() }
-    override fun onEnter() { currentInputConnection?.let { editor.enter(it, currentInputEditorInfo) }; view?.showWords(emptyList()) }
+    // Nothing here waits for an answer from the other app, so letters appear without delay.
+
+    override fun onText(text: String) {
+        val ic = currentInputConnection ?: return
+        val now = SystemClock.uptimeMillis()
+        lastEdit = now
+        val selected = selStart != selEnd
+        val afterPicked = pickedWord && !selected && text in PUNCTUATION
+        pickedWord = false
+        var added = text
+        if (afterPicked) {
+            // "kal " + "," becomes "kal,"
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(1, 0)
+            ic.commitText(text, 1)
+            ic.endBatchEdit()
+            memory.typed(text, now)
+            selStart -= 1
+        } else if (text == " " && !secure && selStart == selEnd && memory.isFullStop(now)) {
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(1, 0)
+            ic.commitText(". ", 1)
+            ic.endBatchEdit()
+            memory.typed(". ", now)
+            added = ". "
+        } else {
+            ic.commitText(text, 1)
+            memory.typed(text, now)
+        }
+        collapseSelection(selStart.coerceAtLeast(0) + text.length)
+        val previous = tracker.previous
+        if (selected) tracker.lost()
+        tracker.typed(added)?.let { if (learningAllowed) words.predictor?.learn(it, previous) }
+        if (wantsCapitals() && memory.startsSentence()) view?.setAutoCapital(true)
+        if (!tracker.known) settle(80)
+        suggestWords()
+    }
+
+    override fun onDelete() {
+        val ic = currentInputConnection ?: return
+        lastEdit = SystemClock.uptimeMillis()
+        memory.forget()
+        pickedWord = false
+        if (selStart != selEnd) tracker.lost()
+        editor.delete(ic, hasSelection = selStart != selEnd, plainKeys = currentInputEditorInfo?.inputType == InputType.TYPE_NULL)
+        collapseSelection(if (selStart != selEnd) selStart else maxOf(0, selStart - 1))
+        tracker.deleted()
+        settle(150)
+        suggestWords()
+    }
+
+    override fun onEnter() {
+        lastEdit = SystemClock.uptimeMillis()
+        currentInputConnection?.let { editor.enter(it, currentInputEditorInfo) }
+        memory.forget()
+        tracker.typed("\n")
+        pickedWord = false
+        settle(60)
+        suggestWords()
+    }
+
+    /** The app confirms the new cursor a moment later; until then this keeps a quick next key correct. */
+    private fun collapseSelection(position: Int) { selStart = position; selEnd = position }
+
+    override fun onUpdateSelection(oldStart: Int, oldEnd: Int, newStart: Int, newEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
+        super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, candidatesStart, candidatesEnd)
+        selStart = newStart
+        selEnd = newEnd
+        // The user tapped somewhere else, or the message was sent.
+        if (SystemClock.uptimeMillis() - lastEdit > 400) { memory.forget(); tracker.lost(); pickedWord = false; settle(30) }
+    }
+
+    override fun onCursorStart() {
+        cursorField = currentInputConnection?.let(editor::read)
+        cursorOffset = maxOf(0, selStart - (cursorField?.before?.length ?: 0))
+    }
+
+    override fun onCursorMove(steps: Int) {
+        val target = cursorOffset + (cursorField ?: return).cursorAfter(steps)
+        currentInputConnection?.setSelection(target, target)
+    }
+
+    private fun wantsCapitals(): Boolean {
+        val type = currentInputEditorInfo?.inputType ?: 0
+        return type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && type and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES != 0
+    }
+
+    /** Asks the app where the cursor is, but only in a short pause, never between two quick letters. */
+    private val settled = Runnable {
+        val ic = currentInputConnection ?: return@Runnable
+        val info = currentInputEditorInfo ?: return@Runnable
+        if (suggestionsAllowed && !tracker.known) {
+            tracker.reset(ic.getTextBeforeCursor(60, 0)?.toString().orEmpty(), ic.getTextAfterCursor(1, 0)?.toString().orEmpty())
+            suggestWords()
+        }
+        view?.setAutoCapital(wantsCapitals() && ic.getCursorCapsMode(info.inputType) != 0)
+    }
+    private fun settle(delay: Long) { main.removeCallbacks(settled); main.postDelayed(settled, delay) }
 
     private fun suggestWords() {
-        val ic = currentInputConnection
-        view?.showWords(if (secure || ic == null) emptyList() else WordSuggestions.forWord(editor.currentWord(ic), settings.replyLanguage))
+        if (!suggestionsAllowed) return
+        val list = if (!tracker.known) emptyList() else
+            WordSuggestions.forWord(tracker.word, settings.replyLanguage) + words.predictor?.suggest(tracker.word, tracker.previous).orEmpty()
+        view?.showWords(list.distinct().take(3))
     }
 
     override fun onWord(word: String) {
         val ic = currentInputConnection ?: return
+        lastEdit = SystemClock.uptimeMillis()
+        val typed = editor.currentWord(ic) // a tap has time to ask, so exactly the right letters are replaced
         ic.beginBatchEdit()
-        ic.deleteSurroundingText(editor.currentWord(ic).length, 0)
+        ic.deleteSurroundingText(typed.length, 0)
         ic.commitText("$word ", 1)
         ic.endBatchEdit()
-        view?.showWords(emptyList())
+        collapseSelection(maxOf(0, selStart - typed.length) + word.length + 1)
+        if (learningAllowed) words.predictor?.learn(word, tracker.previous)
+        memory.forget()
+        tracker.replaced(word)
+        pickedWord = true
+        view?.setAutoCapital(false)
+        suggestWords()
     }
 
     override fun onNextKeyboard() {
@@ -176,6 +318,9 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
         editor.replace(ic, field, option.text)
         lastChange = Change(field.full, editor.read(ic).full)
         request = null
+        memory.forget()
+        tracker.lost()
+        settle(100)
         view?.closePanel()
     }
 
@@ -209,4 +354,8 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+
+    private companion object {
+        val PUNCTUATION = setOf(".", ",", "!", "?")
+    }
 }
