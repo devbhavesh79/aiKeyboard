@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Stand-in for WhatsApp Web (same structure, same kind of editor)</title>
+<style>body{margin:0;font:15px sans-serif;height:100vh;display:flex;flex-direction:column;background:#efe9e1}main{flex:1;padding:20px}.copyable-text{display:inline-block;background:#fff;padding:8px 12px;border-radius:8px;margin:14px 0}.message-out{text-align:right}footer{background:#fff;padding:12px;display:flex;gap:8px}#box{flex:1;border:1px solid #aaa;border-radius:8px;padding:10px}p{margin:0}</style>
+<main>
+  <div class="message-in"><div class="copyable-text" data-pre-plain-text="[10:00] Client: "><span class="selectable-text copyable-text"><span>Can you send 4500 rupees today? <img alt="🙏" width="1" height="1"></span></span></div></div>
+  <div class="message-out"><div class="copyable-text" data-pre-plain-text="[10:01] Me: "><span class="selectable-text copyable-text"><span>Hello</span></span></div></div>
+</main>
+<footer><div id="box" contenteditable="true" role="textbox"></div><button id="send">Send</button></footer>
+<script src="/editor.js"></script>

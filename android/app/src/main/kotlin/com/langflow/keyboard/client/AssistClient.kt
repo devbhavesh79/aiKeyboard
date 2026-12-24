@@ -5,6 +5,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.URLEncoder
 
 data class AssistOption(val label: String, val text: String, val meaning: String?, val warnings: List<String>)
 data class AssistResult(val meaning: String?, val notice: String?, val options: List<AssistOption>)
@@ -13,7 +14,12 @@ data class AssistResult(val meaning: String?, val notice: String?, val options: 
 class AssistException(message: String) : Exception(message)
 
 /** Talks to the AI KeyBoard server. Blocking: call it from a background thread. */
-class AssistClient(private val serverUrl: String, private val replyLang: String, private val meaningLang: String) {
+class AssistClient(
+    private val serverUrl: String,
+    private val replyLang: String,
+    private val meaningLang: String,
+    private val accessCode: String = ""
+) {
 
     fun reply(message: String, wantsToSay: String): AssistResult = post(
         "reply",
@@ -34,18 +40,21 @@ class AssistClient(private val serverUrl: String, private val replyLang: String,
         }
         try {
             connection.requestMethod = "POST"
-            connection.connectTimeout = 6000
-            connection.readTimeout = 50000
+            connection.connectTimeout = 10000
+            connection.readTimeout = 75000 // a sleeping free server needs about a minute to wake up
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            if (accessCode.isNotEmpty()) {
+                connection.setRequestProperty("X-Access-Code", URLEncoder.encode(accessCode, "UTF-8").replace("+", "%20"))
+            }
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
             return parse(text)
         } catch (e: SocketTimeoutException) {
-            throw AssistException("The server did not answer in time. Is it running, and is the phone on the same Wi-Fi?")
+            throw AssistException("The server did not answer in time. Check the address. At home, the phone must be on the same Wi-Fi.")
         } catch (e: IOException) {
-            throw AssistException("Cannot reach the server. Is it running, and is the phone on the same Wi-Fi?")
+            throw AssistException("Cannot reach the server. Check the address. At home, the phone must be on the same Wi-Fi.")
         } finally {
             connection.disconnect()
         }

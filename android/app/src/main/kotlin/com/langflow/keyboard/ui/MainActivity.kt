@@ -26,6 +26,7 @@ class MainActivity : Activity() {
 
     private lateinit var settings: SettingsManager
     private lateinit var server: EditText
+    private lateinit var code: EditText
     private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -33,8 +34,10 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         settings = SettingsManager(this)
         server = findViewById(R.id.server)
+        code = findViewById(R.id.access_code)
         status = findViewById(R.id.server_status)
         server.setText(settings.serverUrl)
+        code.setText(settings.accessCode)
 
         findViewById<Button>(R.id.enable).setOnClickListener { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         findViewById<Button>(R.id.select).setOnClickListener { inputMethods().showInputMethodPicker() }
@@ -82,8 +85,9 @@ class MainActivity : Activity() {
         val url = server.text.toString().trim().trimEnd('/')
         AssistClient.checkServerUrl(url)?.let { show(it, R.color.status_amber); return }
         settings.serverUrl = url
+        settings.accessCode = code.text.toString()
         show(getString(R.string.testing), R.color.keyboard_text_secondary)
-        val client = AssistClient(url, settings.replyLanguage, settings.meaningLanguage)
+        val client = AssistClient(url, settings.replyLanguage, settings.meaningLanguage, settings.accessCode)
         thread {
             val (message, color) = try {
                 val r = client.compose("kal main 11 baje aaunga")

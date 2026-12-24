@@ -1,15 +1,25 @@
 import type { ApiResponse, AssistResponse, AssistStage, UserDictionaryEntry } from '../shared/types';
 
+let accessCode = '';
+try { accessCode = localStorage.getItem('ai-keyboard-code') || ''; } catch { /* storage not available */ }
+export function setAccessCode(code: string) {
+  accessCode = code.trim();
+  try { localStorage.setItem('ai-keyboard-code', accessCode); } catch { /* kept until the page is closed */ }
+}
+const headers = () => ({ 'Content-Type': 'application/json', ...(accessCode ? { 'X-Access-Code': encodeURIComponent(accessCode) } : {}) });
+
+export class ApiError extends Error { constructor(message: string, readonly needsCode: boolean) { super(message); } }
+
 async function call<T>(method: string, url: string, body?: object, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(url, { method, signal, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    res = await fetch(url, { method, signal, headers: headers(), body: body && JSON.stringify(body) });
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e;
     throw new Error('Cannot reach the server. Is it still running?');
   }
   const json = (await res.json().catch(() => null)) as ApiResponse<T> | null;
-  if (!json?.success) throw new Error(json?.error?.message || `Server error (${res.status}).`);
+  if (!json?.success) throw new ApiError(json?.error?.message || `Server error (${res.status}).`, res.status === 401);
   return json.data as T;
 }
 
@@ -17,14 +27,14 @@ async function call<T>(method: string, url: string, body?: object, signal?: Abor
 async function stream(url: string, body: object, signal: AbortSignal, onStage: (s: AssistStage) => void): Promise<AssistResponse> {
   let res: Response;
   try {
-    res = await fetch(url, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' }, body: JSON.stringify(body) });
+    res = await fetch(url, { method: 'POST', signal, headers: { ...headers(), Accept: 'application/x-ndjson' }, body: JSON.stringify(body) });
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e;
     throw new Error('Cannot reach the server. Is it still running?');
   }
   if (!res.ok || !res.body) {
     const json = (await res.json().catch(() => null)) as ApiResponse<never> | null;
-    throw new Error(json?.error?.message || `Server error (${res.status}).`);
+    throw new ApiError(json?.error?.message || `Server error (${res.status}).`, res.status === 401);
   }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let rest = '';

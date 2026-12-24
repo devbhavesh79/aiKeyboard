@@ -40,12 +40,13 @@ namespace AiKeyboard
         }
     }
 
-    /// <summary>Plain settings file next to the program: server, replyLang, meaningLang.</summary>
+    /// <summary>Plain settings file next to the program: server, accessCode, replyLang, meaningLang.</summary>
     class Settings
     {
         public string Server = "http://localhost:3000";
         public string ReplyLang = "en";
         public string MeaningLang = "hi";
+        public string AccessCode = "";
 
         static string FilePath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.txt"); } }
 
@@ -61,6 +62,7 @@ namespace AiKeyboard
                     string key = line.Substring(0, eq).Trim(), value = line.Substring(eq + 1).Trim();
                     if (value.Length == 0) continue;
                     if (key == "server") s.Server = value.TrimEnd('/');
+                    if (key == "accessCode") s.AccessCode = value;
                     if (key == "replyLang") s.ReplyLang = value;
                     if (key == "meaningLang") s.MeaningLang = value;
                 }
@@ -71,7 +73,7 @@ namespace AiKeyboard
 
         public void Save()
         {
-            File.WriteAllLines(FilePath, new[] { "server=" + Server, "replyLang=" + ReplyLang, "meaningLang=" + MeaningLang });
+            File.WriteAllLines(FilePath, new[] { "server=" + Server, "replyLang=" + ReplyLang, "meaningLang=" + MeaningLang, "accessCode=" + AccessCode });
         }
     }
 
@@ -90,6 +92,7 @@ namespace AiKeyboard
 
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add("Open", null, delegate { form.OpenEmpty(); });
+            menu.Items.Add("Server...", null, delegate { using (ServerForm f = new ServerForm(settings)) f.ShowDialog(); });
             menu.Items.Add(LanguageMenu("Send messages in", settings, true));
             menu.Items.Add(LanguageMenu("Explain to me in", settings, false));
             menu.Items.Add(new ToolStripSeparator());

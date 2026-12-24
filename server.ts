@@ -4,6 +4,7 @@ import express, { Request, Response } from 'express';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { accessGuard } from './backend/services/access';
 import { assistService } from './backend/services/assist.service';
 import { detectLanguage } from './backend/services/language';
 import { AiUnavailableError, llmService } from './backend/services/llm.service';
@@ -55,6 +56,9 @@ app.use('/api/', (req, res, next) => {
   }
   next();
 });
+
+// After the rate limit, so codes cannot be guessed quickly. /health stays open for the keep-awake ping.
+app.use('/api/', accessGuard);
 
 // --- HEALTH & READINESS (Section 79) ---
 app.get('/health', (req: Request, res: Response) => {

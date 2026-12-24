@@ -20,6 +20,15 @@ Double-click `WINDOWS_KEYBOARD.bat`. In any app:
 
 If a message cannot be selected, copy it first and then press Ctrl+Alt+R.
 
+### Chrome or Edge extension
+1. Open `chrome://extensions` (Edge: `edge://extensions`) and switch on **Developer mode**.
+2. **Load unpacked**, choose the `chrome-extension` folder.
+3. The settings page opens: enter the server address (and access code if it is online), then **Save and test**.
+4. Reload WhatsApp Web. Point at a message and click **Reply with AI**, or type and click **Improve**.
+
+On other sites: select a message and press **Alt+Q**, or press **Alt+W** in the box you type in, or right-click.
+The extension reads WhatsApp Web only to show its buttons; other sites only when you ask. Text goes to your server only when you ask.
+
 ### Android
 1. Copy `AI-KeyBoard.apk` to the phone and install it. Remove an older version first.
 2. Open the app and follow its steps. The server window on the PC shows the address to enter, for example `http://192.168.1.5:3000`. Phone and PC must be on the same Wi-Fi. If Windows Firewall asks, allow private networks.
@@ -33,6 +42,7 @@ To use the phone away from home, run the server on a VPS behind https and enter 
 |---|---|
 | `npm test` | Rules of the engine, including every way the AI can fail |
 | `npm run test:playwright` | The whole page in a real browser. Add `-- --show` to watch. First time: `npx playwright install chromium` |
+| `npm run test:extension` | The extension in a real Chrome, with a stand-in for WhatsApp Web |
 | `TEST_WINDOWS.bat` | Shortcuts, copy, paste and server on this PC |
 | `CHECK_LIVE.bat` | Real AI answers to 12 difficult messages. Read the report yourself too |
 

@@ -3,6 +3,7 @@ import { startFakes } from '../fake-services';
 import { assistService, checkFacts, removeInventedAmPm } from '../../backend/services/assist.service';
 import { detectLanguage, normalizeHinglish } from '../../backend/services/language';
 import { dictionaryService } from '../../backend/services/dictionary.service';
+import { accessGuard } from '../../backend/services/access';
 import { llmService } from '../../backend/services/llm.service';
 
 export async function runAssistTests() {
@@ -16,6 +17,26 @@ export async function runAssistTests() {
   const fresh = (s: string) => `${s} ref ${++n}x`; // avoids the answer cache
   const resetCooldown = () => ((llmService as any).cooldownUntil = {});
   const ok = (name: string) => console.log(`  ok  ${name}`);
+
+  // Access code
+  const ask = (env: Record<string, string>, header?: string) => {
+    for (const k of ['ACCESS_CODE', 'RENDER', 'PUBLIC_SERVER']) delete process.env[k];
+    Object.assign(process.env, env);
+    let status = 200;
+    accessGuard({ headers: header === undefined ? {} : { 'x-access-code': header } } as any,
+      { status: (n: number) => { status = n; return { json: () => {} }; } } as any, () => {});
+    for (const k of ['ACCESS_CODE', 'RENDER', 'PUBLIC_SERVER']) delete process.env[k];
+    return status;
+  };
+  assert.strictEqual(ask({}), 200, 'open at home');
+  assert.strictEqual(ask({ RENDER: 'true' }), 503, 'never open by accident on a public host');
+  assert.strictEqual(ask({ RENDER: 'true', ACCESS_CODE: 'short' }, 'short'), 503);
+  assert.strictEqual(ask({ ACCESS_CODE: 'mango-train-42' }), 401);
+  assert.strictEqual(ask({ ACCESS_CODE: 'mango-train-42' }, 'mango-train-4'), 401);
+  assert.strictEqual(ask({ ACCESS_CODE: 'mango-train-42' }, '%zz'), 401);
+  assert.strictEqual(ask({ RENDER: 'true', ACCESS_CODE: 'mango-train-42' }, 'mango-train-42'), 200);
+  assert.strictEqual(ask({ ACCESS_CODE: 'आम 100% + ok' }, encodeURIComponent('आम 100% + ok')), 200);
+  ok('access code');
 
   // Language detection: English must never be mistaken for Hinglish, or the other way round
   for (const s of ['He is late', 'He will call me at the main gate', 'Are you coming to the office?', 'Please send me the file', 'Thanks', 'Can you do it?', 'OK'])

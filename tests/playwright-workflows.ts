@@ -21,7 +21,8 @@ fs.mkdirSync(shots, { recursive: true });
 function startServer(env: Record<string, string>): ChildProcess {
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_(API_KEY|MODEL|URL)$/.test(k)));
   // Empty keys here stop a real .env key from being used by the test.
-  const blank = Object.fromEntries(['GEMINI', 'GROQ', 'NVIDIA', 'OPENAI', 'OPENROUTER', 'DEEPSEEK'].map(k => [`${k}_API_KEY`, '']));
+  const blank: Record<string, string> = Object.fromEntries(['GEMINI', 'GROQ', 'NVIDIA', 'OPENAI', 'OPENROUTER', 'DEEPSEEK'].map(k => [`${k}_API_KEY`, '']));
+  blank.ACCESS_CODE = '';
   return spawn(process.execPath, ['--import', 'tsx', 'server.ts', '--production'], { env: { ...clean, ...blank, PORT: String(PORT), ...env } as any, stdio: 'ignore' });
 }
 async function waitForServer() {
@@ -207,6 +208,26 @@ const stop = (p: ChildProcess) => new Promise<void>(r => { p.once('exit', () => 
     await id(page, 'incoming-message').first().click();
     await page.getByText('general replies').waitFor();
     await page.screenshot({ path: path.join(shots, '06-no-key.png') });
+  });
+  await test('Online server: locked without the code, works with it', async () => {
+    await stop(server);
+    server = startServer({ ...env, GEMINI_API_KEY: 'test', RENDER: 'true', ACCESS_CODE: 'mango-train-42' });
+    await waitForServer(); // also proves /health needs no code
+    const refused = await fetch(`${URL}/api/v1/assist/compose`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"draft":"kal aaunga"}' });
+    assert.strictEqual(refused.status, 401);
+    await page.goto(URL);
+    await id(page, 'access-code').fill('wrong-code');
+    await id(page, 'unlock').click();
+    await page.getByText('The access code is wrong').waitFor();
+    await id(page, 'access-code').fill('mango-train-42');
+    await id(page, 'unlock').click();
+    await id(page, 'access-code').waitFor({ state: 'detached' });
+    await improve(fresh('kal aaunga'));
+    await id(page, 'option-3').waitFor();
+    await page.reload();
+    await improve(fresh('kal nahi aaunga'));
+    await id(page, 'option-3').waitFor();
+    assert.strictEqual(await id(page, 'access-code').count(), 0);
   });
   await test('No script errors on the page', async () => assert.deepStrictEqual(pageErrors, []));
 

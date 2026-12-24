@@ -140,7 +140,7 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
         request = r
         if (r.text.length > AssistClient.MAX_TEXT) { view?.showMessage(getString(R.string.too_long), retry = false); return }
         view?.showLoading(getString(if (r.mode == Mode.REPLY) R.string.loading_reply else R.string.loading_improve))
-        val client = AssistClient(settings.serverUrl, settings.replyLanguage, settings.meaningLanguage)
+        val client = AssistClient(settings.serverUrl, settings.replyLanguage, settings.meaningLanguage, settings.accessCode)
         background.execute {
             val answer: Result<AssistResult> = try {
                 Result.success(if (r.mode == Mode.REPLY) client.reply(r.text, r.draft) else client.compose(r.text))

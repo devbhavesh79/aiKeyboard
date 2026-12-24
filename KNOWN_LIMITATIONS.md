@@ -6,7 +6,7 @@
 - AI companies retire models. If answers stop, set a current model name in `.env`.
 - Translation uses Google Translate's public web address, which has no guarantee. Without it the Hindi check under each option is missing, and the app says so.
 - WhatsApp on Android does not let a keyboard read chat bubbles. The message must be copied first.
-- The server has no login. Anyone on the same Wi-Fi can use it, so do not run it on public Wi-Fi or open it to the internet without protection.
+- On your PC the server is open to everyone on the same Wi-Fi, unless you set `ACCESS_CODE` in `.env`. Online it always needs the code (see DEPLOYMENT.md).
 - iOS and macOS folders, and `windows/LangFlowIME`, are unfinished sketches. They do not work.
 
 ## What is sent where

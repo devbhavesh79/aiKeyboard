@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { MessageSquarePlus, Send, Sparkles, Undo2, X } from 'lucide-react';
 import type { UserDictionaryEntry } from '../shared/types';
-import { api, Lang, OnStage } from './api';
+import { api, ApiError, Lang, OnStage, setAccessCode } from './api';
 import { AssistPanel, PanelState } from './AssistPanel';
 
 interface Message { id: number; from: 'them' | 'me'; text: string }
@@ -38,16 +38,34 @@ export default function App() {
   const [newWord, setNewWord] = useState('');
   const [wordError, setWordError] = useState('');
 
+  const [locked, setLocked] = useState(false);
+  const [code, setCode] = useState('');
+  const [codeError, setCodeError] = useState('');
+
   const nextId = useRef(100);
   const request = useRef<AbortController | null>(null);
   const retry = useRef<() => void>(() => {});
   const box = useRef<HTMLTextAreaElement>(null);
   const thread = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    api.aiReady().then(setAiReady).catch(() => setAiReady(null));
-    api.words().then(setWords).catch(() => {});
-  }, []);
+  async function connect() {
+    try {
+      setAiReady(await api.aiReady());
+      setLocked(false);
+      setCodeError('');
+      setWords(await api.words());
+    } catch (e) {
+      if (e instanceof ApiError && e.needsCode) { setLocked(true); return e.message; }
+    }
+    return '';
+  }
+  useEffect(() => { connect(); }, []);
+
+  async function unlock(e: FormEvent) {
+    e.preventDefault();
+    setAccessCode(code);
+    setCodeError(await connect());
+  }
   useEffect(() => {
     try { localStorage.setItem('ai-keyboard-lang', JSON.stringify(lang)); } catch { /* not important */ }
   }, [lang]);
@@ -68,6 +86,7 @@ export default function App() {
       });
       if (!ctrl.signal.aborted) setPanel({ status: 'ready', mode, data });
     } catch (e) {
+      if (e instanceof ApiError && e.needsCode) setLocked(true);
       if (!ctrl.signal.aborted) setPanel({ status: 'error', mode, message: (e as Error).message });
     }
   }
@@ -145,6 +164,18 @@ export default function App() {
           <h1 className="text-xl font-bold">AI KeyBoard</h1>
           <p className="text-sm text-slate-700 mt-1">Tap a message you received to see its meaning and replies. Or type in Hinglish and press Improve.</p>
         </header>
+
+        {locked && (
+          <form onSubmit={unlock} className="rounded-lg bg-amber-100 text-amber-950 p-3 space-y-2">
+            <label htmlFor="code" className="text-sm font-semibold">Access code of this server</label>
+            <div className="flex gap-2">
+              <input id="code" data-testid="access-code" type="password" autoComplete="current-password" value={code} onChange={e => setCode(e.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-slate-400 bg-white px-2 py-1.5 text-base" />
+              <button data-testid="unlock" className="rounded-lg bg-slate-800 text-white text-sm font-semibold px-3">Unlock</button>
+            </div>
+            {codeError && <p role="alert" className="text-sm">{codeError}</p>}
+          </form>
+        )}
 
         {aiReady === false && (
           <p data-testid="no-key" className="rounded-lg bg-amber-100 text-amber-950 text-sm p-3">

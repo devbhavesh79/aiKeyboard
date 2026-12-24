@@ -10,6 +10,11 @@ class SettingsManager(context: Context) {
         get() = prefs.getString("server_url_v2", "") ?: ""
         set(value) = prefs.edit().putString("server_url_v2", value.trim().trimEnd('/')).apply()
 
+    /** Needed only when the server is on the internet. */
+    var accessCode: String
+        get() = prefs.getString("access_code", "") ?: ""
+        set(value) = prefs.edit().putString("access_code", value.trim()).apply()
+
     var replyLanguage: String
         get() = prefs.getString("reply_language_v2", "en") ?: "en"
         set(value) = prefs.edit().putString("reply_language_v2", value).apply()
