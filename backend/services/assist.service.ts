@@ -81,6 +81,27 @@ function inTargetLanguage(text: string, target: string): boolean {
 
 type Progress = (stage: AssistStage) => void;
 
+const JSON_STRING = '"((?:[^"\\\\]|\\\\.)*)"';
+const REPLY_SO_FAR = new RegExp(`"stance"\\s*:\\s*${JSON_STRING}\\s*,\\s*"text"\\s*:\\s*${JSON_STRING}`, 'g');
+const VERSION_SO_FAR = new RegExp(`"(professional|polite|friendly|short)"\\s*:\\s*${JSON_STRING}`, 'g');
+const MEANING_SO_FAR = new RegExp(`"meaning"\\s*:\\s*${JSON_STRING}`);
+const unquote = (s: string) => { try { return str(JSON.parse(`"${s}"`)); } catch { return ''; } };
+
+/** The finished parts of an answer that is still being written. */
+export function partsSoFar(raw: string, mode: 'reply' | 'compose'): { meaning: string; parts: { key: string; text: string }[] } {
+  const parts = [...raw.matchAll(mode === 'reply' ? REPLY_SO_FAR : VERSION_SO_FAR)].map(m => ({ key: unquote(m[1]).toLowerCase(), text: unquote(m[2]) }));
+  return { meaning: unquote(raw.match(MEANING_SO_FAR)?.[1] || ''), parts: parts.filter(p => p.text) };
+}
+
+/** Once real options are on the screen, a late quick translation must not take them away again. */
+function inOrder(progress?: Progress): Progress | undefined {
+  let shown = false;
+  return progress && (s => {
+    if (s.stage === 'options') shown = true;
+    if (s.stage !== 'quick' || !shown) progress(s);
+  });
+}
+
 export class AssistService {
   private cache = new Map<string, AssistResponse>();
 
@@ -112,15 +133,32 @@ export class AssistService {
     return { ...response, options: response.options.map((o, i) => ({ ...o, meaning: meanings[i] })) };
   }
 
+  /** Sends every option on as soon as it is complete, so the best one can be read while the others are written. */
+  private showWhileWriting(mode: 'reply' | 'compose', progress: Progress | undefined, build: (key: string, text: string, i: number) => AssistOption | null, fix = (s: string) => s) {
+    let count = 0;
+    return progress && ((raw: string) => {
+      const { meaning, parts } = partsSoFar(raw, mode);
+      if (parts.length === count) return;
+      count = parts.length;
+      const seen = new Set<string>();
+      const options = parts.slice(0, 4).map((p, i) => build(p.key, p.text, i))
+        .filter((o): o is AssistOption => Boolean(o) && !seen.has(o!.text.toLowerCase()) && Boolean(seen.add(o!.text.toLowerCase())));
+      if (options.length) progress({ stage: 'options', data: { mode, basis: 'ai', meaning: fix(meaning) || null, options, notice: null, provider: '' } });
+    });
+  }
+
   /** The user received `message`: explain it and suggest replies. */
   async reply(message: string, opts: { replyLang?: string; meaningLang?: string; wantsToSay?: string } = {}, progress?: Progress): Promise<AssistResponse> {
     const { replyLang = 'en', meaningLang = 'hi', wantsToSay = '' } = opts;
+    progress = inOrder(progress);
     const key = JSON.stringify(['r', message, replyLang, meaningLang, wantsToSay]);
     if (this.cache.has(key)) return this.cache.get(key)!;
 
     // The message translation does not depend on the AI, so the Hindi still shows if the AI is down.
     const directMeaning = translateService.translate(message, meaningLang);
     if (progress) directMeaning.then(meaning => meaning && progress({ stage: 'quick', meaning, translation: null }));
+    const source = `${message} ${wantsToSay}`;
+    const label = (stance: string, i: number) => STANCE_LABEL[stance] || (i === 0 ? 'Best reply' : 'Another way');
     try {
       const { data, provider } = await llmService.askJson(
         replyPrompt(replyLang, meaningLang),
@@ -132,11 +170,11 @@ export class AssistService {
             .filter((o: any) => o.text && inTargetLanguage(o.text, replyLang) && !seen.has(o.text.toLowerCase()) && seen.add(o.text.toLowerCase()));
           if (options.length < 2) throw new Error('unusable replies');
           return { meaning: str(raw.meaning), options: options.slice(0, 4) };
-        }
+        },
+        this.showWhileWriting('reply', progress, (stance, text, i) => (inTargetLanguage(text, replyLang) ? this.option(`reply-${i + 1}`, label(stance, i), text, source, 'reply') : null))
       );
-      const source = `${message} ${wantsToSay}`;
       const options = data.options.map((o: any, i: number) =>
-        this.option(`reply-${i + 1}`, i === 0 && !STANCE_LABEL[o.stance] ? 'Best reply' : STANCE_LABEL[o.stance] || 'Another way', o.text, source, 'reply'));
+        this.option(`reply-${i + 1}`, label(o.stance, i), o.text, source, 'reply'));
       return this.remember(key, await this.withMeanings({
         mode: 'reply', basis: 'ai', meaning: data.meaning || (await directMeaning), options, notice: null, provider
       }, meaningLang, progress));
@@ -158,6 +196,7 @@ export class AssistService {
   /** The user typed `draft`: give correct versions to send. Best (professional) one comes first. */
   async compose(draft: string, opts: { targetLang?: string; meaningLang?: string } = {}, progress?: Progress): Promise<AssistResponse> {
     const { targetLang = 'en', meaningLang = 'hi' } = opts;
+    progress = inOrder(progress);
     const key = JSON.stringify(['c', draft, targetLang, meaningLang]);
     if (this.cache.has(key)) return this.cache.get(key)!;
 
@@ -167,15 +206,16 @@ export class AssistService {
     const quick = alreadyTarget ? Promise.resolve(null) : translateService.translate(protectedText, targetLang)
       .then(t => (t && inTargetLanguage(t, targetLang) ? finish(t) : null));
     if (progress) quick.then(translation => translation && progress({ stage: 'quick', meaning: null, translation }));
+    const labels: Record<string, string> = { professional: 'Professional (best)', polite: 'Polite', friendly: 'Friendly', short: 'Short' };
+    const usable = (text: string) => inTargetLanguage(text, targetLang) && !/__PROTECTED/.test(text);
     try {
       const { data, provider } = await llmService.askJson(composePrompt(targetLang, meaningLang), { draft: protectedText }, raw => {
         const versions = (['professional', 'polite', 'friendly', 'short'] as const)
           .map(tone => ({ tone, text: finish(str(raw[tone])) }))
-          .filter(v => v.text && inTargetLanguage(v.text, targetLang) && !/__PROTECTED/.test(v.text));
+          .filter(v => v.text && usable(v.text));
         if (!versions.length || versions[0].tone !== 'professional') throw new Error('unusable versions');
         return { meaning: finish(str(raw.meaning)), unclear: str(raw.unclear), versions };
-      });
-      const labels = { professional: 'Professional (best)', polite: 'Polite', friendly: 'Friendly', short: 'Short' };
+      }, this.showWhileWriting('compose', progress, (tone, text) => (usable(finish(text)) ? this.option(tone, labels[tone], finish(text), draft, 'compose') : null), finish));
       const seen = new Set<string>();
       const options = data.versions
         .filter(v => !seen.has(v.text.toLowerCase()) && seen.add(v.text.toLowerCase()))

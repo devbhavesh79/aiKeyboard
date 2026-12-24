@@ -1,6 +1,6 @@
 import assert from 'assert';
 import { startFakes } from '../fake-services';
-import { assistService, checkFacts, removeInventedAmPm } from '../../backend/services/assist.service';
+import { assistService, checkFacts, partsSoFar, removeInventedAmPm } from '../../backend/services/assist.service';
 import { detectLanguage, normalizeHinglish } from '../../backend/services/language';
 import { dictionaryService } from '../../backend/services/dictionary.service';
 import { accessGuard } from '../../backend/services/access';
@@ -173,5 +173,30 @@ export async function runAssistTests() {
   ok('protected names come back exactly');
 
   clearKeys();
+  // Answers arrive while they are written
+  process.env.GEMINI_API_KEY = 'x'; f.state.translateUp = true; resetCooldown(); (llmService as any).noExtras.clear(); (llmService as any).slowUntil = {};
+  assert.deepStrictEqual(partsSoFar('{"meaning":"a \\"b\\"","options":[{"stance":"safe","text":"One, \\"two\\"."},{"stance":"yes","text":"Hal', 'reply'),
+    { meaning: 'a "b"', parts: [{ key: 'safe', text: 'One, "two".' }] });
+  for (const mode of ['reply', 'compose'] as const) {
+    f.state.ai = 'drip';
+    const seen: { n: number; at: number; stage: string }[] = [];
+    const t0 = Date.now();
+    const show = (s: any) => seen.push({ stage: s.stage, n: s.data?.options.length ?? 0, at: Date.now() - t0 });
+    const text = fresh(mode === 'reply' ? 'Can you send the file by 5' : 'kal main 5 baje aaunga');
+    const r = await (mode === 'reply' ? assistService.reply(text, {}, show) : assistService.compose(text, {}, show));
+    const total = Date.now() - t0, options = seen.filter(s => s.stage === 'options');
+    assert.ok(options[0].n < 4 && options.at(-1)!.n === 4 && options.every((s, i) => !i || s.n >= options[i - 1].n), `${mode}: ${options.map(s => s.n)}`);
+    assert.ok(options[0].at < total * 0.75, `${mode}: first after ${options[0].at} of ${total} ms`);
+    assert.ok(seen.findIndex(s => s.stage === 'options') > seen.map(s => s.stage).lastIndexOf('quick'), 'quick never replaces options');
+    assert.ok(r.options.every(o => o.meaning), 'meanings at the end');
+  }
+  f.state.ai = 'cut'; resetCooldown();
+  const cut = await assistService.reply(fresh('Is it ready'), {}, () => {});
+  assert.ok(cut.basis === 'ai' && cut.options.length === 4 && !cut.provider.includes('3.5-flash-lite'), 'a broken-off answer is replaced by the next model');
+  f.state.ai = 'strict400'; resetCooldown();
+  assert.strictEqual((await assistService.reply(fresh('Is it done'), {}, () => {})).basis, 'ai', 'works when streaming is refused');
+  f.state.ai = 'good'; resetCooldown();
+  ok('replies show while they are written');
+
   f.close();
 }

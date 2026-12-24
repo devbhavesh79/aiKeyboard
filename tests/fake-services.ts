@@ -6,7 +6,7 @@ import { AddressInfo } from 'net';
  * They prove the app handles answers and errors correctly. They say NOTHING about language quality:
  * for that, run `npm run check:live` with a real key.
  */
-export type AiMode = 'good' | 'badjson' | 'wronglang' | 'ratelimit' | 'badkey' | 'lostnumber' | 'slow' | 'strict400' | 'firststuck' | 'allstuck';
+export type AiMode = 'good' | 'badjson' | 'wronglang' | 'ratelimit' | 'badkey' | 'lostnumber' | 'slow' | 'strict400' | 'firststuck' | 'allstuck' | 'drip' | 'cut';
 
 export async function startFakes() {
   const state = { ai: 'good' as AiMode, translateUp: true, aiCalls: 0, translateCalls: 0, lastSystem: '', models: [] as string[], lastUser: null as any };
@@ -20,7 +20,18 @@ export async function startFakes() {
       state.models.push(b.model);
       state.lastSystem = b.messages[0].content;
       state.lastUser = JSON.parse(b.messages[1].content);
-      const send = (code: number, content?: string) => {
+      const send = async (code: number, content?: string) => {
+        if (b.stream && code === 200 && content) { // like the real services: small pieces, cut anywhere
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          const size = state.ai === 'drip' ? 40 : 7;
+          for (let i = 0; i < content.length; i += size) {
+            if (state.ai === 'cut' && i > content.length / 2 && b.model === 'gemini-3.5-flash-lite') return res.end();
+            const line = `data: ${JSON.stringify({ choices: [{ delta: { content: content.slice(i, i + size) } }] })}\n\n`;
+            res.write(line.slice(0, 20)); res.write(line.slice(20));
+            if (state.ai === 'drip') await new Promise(r => setTimeout(r, 40));
+          }
+          return res.end('data: [DONE]\n\n');
+        }
         res.writeHead(code, { 'content-type': 'application/json' });
         res.end(JSON.stringify(content === undefined ? { error: 'x' } : { choices: [{ message: { content } }] }));
       };

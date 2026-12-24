@@ -29,4 +29,17 @@
     <string name="testing">Testing…</string>
     <string name="connected">✓ Connected</string>
     <string name="words_forgotten">Learned words were deleted</string>
+    <string name="message">Message</string>
+    <string name="your_text">Your text</string>
+    <string name="your_answer">Your answer: %1$s</string>
+    <string name="reply_to">Reply to: %1$s</string>
+    <string name="paste_reply">Paste reply: %1$s</string>
+    <string name="reply_to_new">New message: %1$s</string>
+    <string name="same_message">This is the same message as before. For another one: press and hold it, tap Copy, then tap Reply.</string>
+    <string name="checking_meaning">Checking the meaning…</string>
+    <string name="close">✕ Close</string>
+    <string name="tap_to_copy">Tap one to copy it, then paste it in the message box. AI can be wrong, so check the meaning.</string>
+    <string name="tap_to_replace">Tap one to replace your text. AI can be wrong, so check the meaning.</string>
+    <string name="nothing_selected">No text was selected.</string>
+    <string name="reply_copied">Copied. Tap the message box and paste.</string>
 </resources>

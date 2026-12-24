@@ -32,7 +32,7 @@ The extension reads WhatsApp Web only to show its buttons; other sites only when
 ### Android
 1. Copy `AI-KeyBoard.apk` to the phone and install it. Remove an older version first.
 2. Open the app and follow its steps. The server window on the PC shows the address to enter, for example `http://192.168.1.5:3000`. Phone and PC must be on the same Wi-Fi. If Windows Firewall asks, allow private networks.
-3. In WhatsApp: press and hold a message, tap **Copy**, tap the message box, tap **Reply**. Or type and tap **Improve**.
+3. In WhatsApp: press and hold a message, tap **Copy**, tap the message box, tap **Reply to: ...** above the keys. Or type and tap **Improve**. In apps where text can be selected, choose **AI KeyBoard** in the menu of the selected text.
 
 To use the phone away from home, run the server on a VPS behind https and enter that address.
 

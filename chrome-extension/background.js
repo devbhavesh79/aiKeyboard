@@ -30,7 +30,16 @@ async function open(tab, mode, selectionText) {
 
 chrome.runtime.onMessage.addListener(message => {
   if (message.type === 'settings') chrome.runtime.openOptionsPage();
+  if (message.type === 'wake') wake();
 });
+
+let lastWake = 0;
+async function wake() {
+  const { server = DEFAULTS.server } = await chrome.storage.local.get('server');
+  if (isLocal(server) || Date.now() - lastWake < 240000 || !(await chrome.permissions.contains({ origins: [originPattern(server)] }))) return;
+  lastWake = Date.now();
+  fetch(`${server}/health`, { cache: 'no-store' }).catch(() => { lastWake = 0; });
+}
 
 // One connection per question. Closing the panel closes the connection and cancels the request.
 chrome.runtime.onConnect.addListener(port => {

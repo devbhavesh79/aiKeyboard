@@ -135,14 +135,14 @@
     const inWhatsAppBox = Boolean(target) && onWhatsApp && target.box === whatsAppBox();
     const whole = Boolean(target) && !target.selected && (inWhatsAppBox || (state.mode === 'improve' && isField(target.box)));
     const canInsert = target && (whole || target.selected || state.mode === 'reply');
-    if (canInsert && await insert(target, text, whole)) { close(); updatePills(); return; }
+    if (canInsert && await insert(target, text, whole)) { state.inserted = text; close(); updatePills(); return; }
     const copied = await copy(text);
     results(make('div', 'box', copied ? 'Copied. Click in your message box and press Ctrl+V.' : 'Could not put it in the box. Select and copy this text:'), ...(copied ? [] : [make('div', 'box', text)]));
   }
 
   // --- Asking ------------------------------------------------------------------------------
 
-  const state = { mode: 'reply', target: null, port: null };
+  const state = { mode: 'reply', target: null, port: null, inserted: '' };
 
   function results(...nodes) { $('results').replaceChildren(...nodes); }
 
@@ -212,7 +212,8 @@
     const active = editableAround(document.activeElement);
     const target = snapshot(onWhatsApp ? whatsAppBox() : active);
     if (target) target.selected = ''; // the selection is the received message, not something to replace
-    const own = onWhatsApp && target ? target.full.trim() : '';
+    const typed = onWhatsApp && target ? target.full.trim() : '';
+    const own = same(typed, state.inserted) ? '' : typed; // an earlier AI reply that is still in the box says nothing about this message
     show('reply', text.trim().slice(0, MAX_TEXT), target);
     $('wants').value = own.slice(0, 500); // text already typed is what the user wants to answer
     if (!text.trim()) results(make('div', 'note', 'Select the message first, or paste it above.'));
@@ -263,6 +264,10 @@
   }
 
   if (onWhatsApp) {
+    // Wakes a sleeping free server while the user is still reading. No text is sent.
+    const wake = () => { if (!document.hidden) try { chrome.runtime.sendMessage({ type: 'wake' }).catch(() => {}); } catch { /* the extension was updated */ } };
+    wake();
+    document.addEventListener('visibilitychange', wake);
     let hovered = null;
     const messageText = m => { const t = m.querySelector('[data-pre-plain-text] .selectable-text, .selectable-text'); return t ? readText(t).trim() : ''; };
     document.addEventListener('mouseover', e => {

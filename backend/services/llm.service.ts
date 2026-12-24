@@ -54,6 +54,8 @@ const PROVIDERS: Provider[] = [
 
 /** Someone is waiting in a chat: if a model has not answered by then, the next one starts alongside it. */
 const START_NEXT_AFTER_MS = Number(process.env.AI_START_NEXT_AFTER_MS) || 2500;
+/** With a streamed answer the first words come early, so silence shows sooner that a model is stuck. */
+const QUIET_STREAM_MS = Math.min(1800, START_NEXT_AFTER_MS);
 const TOTAL_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 15000;
 
 interface Attempt { provider: Provider; model: string }
@@ -63,6 +65,26 @@ function parseJson(raw: string): any {
   const end = raw.lastIndexOf('}');
   if (start < 0 || end <= start) throw new Error('no JSON in answer');
   return JSON.parse(raw.slice(start, end + 1));
+}
+
+/** Server-sent events: `data: {"choices":[{"delta":{"content":"..."}}]}` */
+async function readStream(res: Response, onPartial: (soFar: string) => void): Promise<string> {
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = '', content = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    const lines = (rest + (value ?? '\n')).split('\n');
+    rest = lines.pop()!;
+    const before = content.length;
+    for (const line of lines) {
+      const json = line.startsWith('data:') ? line.slice(5).trim() : '';
+      if (json && json !== '[DONE]') content += JSON.parse(json)?.choices?.[0]?.delta?.content || '';
+    }
+    if (content.length > before) onPartial(content);
+    if (done) break;
+  }
+  if (!content.trim()) throw new Error('empty answer');
+  return content;
 }
 
 export class LlmService {
@@ -107,8 +129,9 @@ export class LlmService {
   /**
    * Returns the first VALID answer. `validate` must throw if an answer is unusable.
    * The next model starts when one fails, or when one is slow; the losers are cancelled.
+   * `onPartial` gets the unfinished answer while it is written, always from one model at a time.
    */
-  async askJson<T>(system: string, user: object, validate: (data: any) => T): Promise<{ data: T; provider: string }> {
+  async askJson<T>(system: string, user: object, validate: (data: any) => T, onPartial?: (soFar: string) => void): Promise<{ data: T; provider: string }> {
     if (!this.hasKey()) throw new AiUnavailableError('No AI key is set on the server.', 'no_key');
     const queue = this.attempts();
     const stop = new AbortController();
@@ -117,6 +140,7 @@ export class LlmService {
     return new Promise((resolve, reject) => {
       let running = 0;
       let done = false;
+      let writer: string | null = null; // the model whose unfinished answer is being shown
       let timer: NodeJS.Timeout | undefined;
       const finish = (action: () => void) => {
         if (done) return;
@@ -137,8 +161,16 @@ export class LlmService {
         const id = `${next.provider.id}/${next.model}`;
         if (Date.now() < (this.cooldownUntil[next.provider.id] || 0)) return startNext(); // its key was just refused
         running++;
-        timer = setTimeout(() => { this.slowUntil[id] = Date.now() + 120000; startNext(); }, START_NEXT_AFTER_MS);
-        this.call(next.provider, next.model, system, text, stop.signal)
+        const waitForNext = () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => { this.slowUntil[id] = Date.now() + 120000; startNext(); }, onPartial ? QUIET_STREAM_MS : START_NEXT_AFTER_MS);
+        };
+        waitForNext();
+        this.call(next.provider, next.model, system, text, stop.signal, onPartial && (soFar => {
+          if (done || (writer ??= id) !== id) return;
+          waitForNext(); // it is writing, so no second model is needed
+          onPartial(soFar);
+        }))
           .then(content => {
             const data = validate(parseJson(content));
             finish(() => {
@@ -148,6 +180,7 @@ export class LlmService {
           })
           .catch(err => {
             running--;
+            if (writer === id) writer = null;
             if (done) return;
             this.noteFailure(next, err);
             startNext();
@@ -169,7 +202,7 @@ export class LlmService {
     else if (status && status >= 500) pause(`${provider.id}/${model}`, 10000);
   }
 
-  private async call(p: Provider, model: string, system: string, user: string, signal: AbortSignal): Promise<string> {
+  private async call(p: Provider, model: string, system: string, user: string, signal: AbortSignal, onPartial?: (soFar: string) => void): Promise<string> {
     const base = {
       model,
       messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
@@ -183,13 +216,14 @@ export class LlmService {
     });
 
     const id = `${p.id}/${model}`;
-    let res = await send(this.noExtras.has(id) ? base : { ...base, response_format: { type: 'json_object' }, ...(p.extra || {}) });
+    let res = await send(this.noExtras.has(id) ? base : { ...base, response_format: { type: 'json_object' }, ...(p.extra || {}), ...(onPartial ? { stream: true } : {}) });
     // Some models reject the optional settings; remember that, so only the first call pays for it.
     if (res.status === 400 && !this.noExtras.has(id)) {
       res = await send(base);
       if (res.ok) this.noExtras.add(id);
     }
     if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+    if (onPartial && (res.headers.get('content-type') || '').includes('event-stream')) return readStream(res, onPartial);
     const data: any = await res.json();
     const content = data?.choices?.[0]?.message?.content;
     if (typeof content !== 'string' || !content.trim()) throw new Error('empty answer');

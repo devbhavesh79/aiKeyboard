@@ -20,6 +20,7 @@ import com.langflow.keyboard.client.AssistException
 import com.langflow.keyboard.client.AssistOption
 import com.langflow.keyboard.client.AssistResult
 import com.langflow.keyboard.manager.FieldText
+import com.langflow.keyboard.manager.CopiedMessage
 import com.langflow.keyboard.manager.InputConnectionManager
 import com.langflow.keyboard.manager.PredictorStore
 import com.langflow.keyboard.manager.SecureFieldDetector
@@ -27,6 +28,7 @@ import com.langflow.keyboard.manager.SettingsManager
 import com.langflow.keyboard.manager.VoiceInputManager
 import com.langflow.keyboard.manager.WordSuggestions
 import com.langflow.keyboard.manager.WordTracker
+import com.langflow.keyboard.manager.ownAnswer
 import com.langflow.keyboard.model.LanguageOption
 import com.langflow.keyboard.ui.MainActivity
 import java.util.concurrent.Executors
@@ -40,7 +42,7 @@ import java.util.concurrent.Executors
 class LangFlowIME : InputMethodService(), KeyboardView.Listener {
 
     private enum class Mode { REPLY, IMPROVE }
-    private class Request(val mode: Mode, val text: String, val draft: String, val field: String, val app: String?)
+    private class Request(val mode: Mode, val text: String, val draft: String, val field: String, val app: String?, val note: String? = null)
     private class Change(val before: String, val after: String)
 
     private val main = Handler(Looper.getMainLooper())
@@ -59,6 +61,12 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
     private var app: String? = null
     private var request: Request? = null   // the newest one; answers to older ones are ignored
     private var lastChange: Change? = null
+    private var lastInserted = ""       // the last AI text; if it is still in the box it is not the user's own answer
+    private var lastMessage = ""
+    private var copied: CopiedMessage? = null // copied a moment ago and not used yet
+    private var copiedAt = 0L
+    private var wokenAt = 0L
+    private val copyListener = ClipboardManager.OnPrimaryClipChangedListener { onCopied() }
 
     private val memory = TypingMemory()
     private var selStart = 0
@@ -72,6 +80,7 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
         settings = SettingsManager(this)
         voice = VoiceInputManager(this)
         words = PredictorStore(this).also { it.load() }
+        CopiedMessage.clipboard(this).addPrimaryClipChangedListener(copyListener)
     }
 
     override fun onCreateInputView(): View = KeyboardView(this, this).also { view = it; it.setSuggestions(suggestionsAllowed); it.setSecure(secure) }
@@ -81,6 +90,7 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
         selStart = info?.initialSelStart ?: 0
         selEnd = info?.initialSelEnd ?: 0
         settle(0)
+        wakeServer()
         val nowSecure = SecureFieldDetector.isSecureField(info)
         // Some apps restart input after every change; keep the open answers unless the field really changed.
         if (restarting && nowSecure == secure && info?.packageName == app) { tracker.lost(); return }
@@ -113,6 +123,7 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onDestroy() {
+        CopiedMessage.clipboard(this).removePrimaryClipChangedListener(copyListener)
         voice.stopListening()
         main.removeCallbacksAndMessages(null)
         background.shutdownNow()
@@ -128,6 +139,7 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
         val ic = currentInputConnection ?: return
         val now = SystemClock.uptimeMillis()
         lastEdit = now
+        copied = null // typing: show words again
         val selected = selStart != selEnd
         val afterPicked = pickedWord && !selected && text in PUNCTUATION
         pickedWord = false
@@ -223,6 +235,11 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
 
     private fun suggestWords() {
         if (!suggestionsAllowed) return
+        val c = copied?.takeIf { SystemClock.uptimeMillis() - copiedAt < 120000 }
+        if (c != null) {
+            view?.showChip(getString(if (c.isOwnReply) R.string.paste_reply else R.string.reply_to, c.text.replace('\n', ' ')))
+            return
+        }
         val list = if (!tracker.known) emptyList() else
             WordSuggestions.forWord(tracker.word, settings.replyLanguage) + words.predictor?.suggest(tracker.word, tracker.previous).orEmpty()
         view?.showWords(list.distinct().take(3))
@@ -256,12 +273,45 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
         val ic = currentInputConnection ?: return
         if (secure) return
         val field = editor.read(ic)
-        val copied = (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
-            ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
-        val message = field.selected.trim().ifEmpty { copied }
+        val message = CopiedMessage.clean(field.selected).ifEmpty { CopiedMessage.read(this)?.takeIf { !it.isOwnReply }?.text.orEmpty() }
         if (message.isEmpty()) { view?.showMessage(getString(R.string.copy_first), retry = false); return }
-        // Anything already typed is taken as what the user wants to answer.
-        ask(Request(Mode.REPLY, message, if (field.selected.isBlank()) field.full.trim() else "", field.full, app))
+        // A keyboard cannot see what is selected in the chat itself, only what was copied. Say so instead of answering the old one silently.
+        val note = if (field.selected.isBlank() && message == lastMessage) getString(R.string.same_message) else null
+        lastMessage = message
+        copied = null
+        val draft = if (field.selected.isBlank()) ownAnswer(field.full, lastInserted, message) else ""
+        ask(Request(Mode.REPLY, message, draft, field.full, app, note))
+    }
+
+    private fun onCopied() {
+        val c = CopiedMessage.read(this)?.takeIf { !secure && it.text.length <= AssistClient.MAX_TEXT } ?: return
+        copied = c
+        copiedAt = SystemClock.uptimeMillis()
+        if (!c.isOwnReply && view?.isPanelOpen() == true) view?.offerNewMessage(c.text)
+        suggestWords()
+    }
+
+    /** The user tapped "Reply to: ..." or "Paste reply: ...". */
+    override fun onChip() {
+        val c = copied ?: return
+        if (!c.isOwnReply) { onReply(); return }
+        copied = null
+        lastInserted = c.text
+        currentInputConnection?.commitText(c.text, 1)
+        tracker.lost()
+        settle(100)
+        suggestWords()
+    }
+
+    override fun onNewMessage() = onReply()
+
+    /** Free servers sleep when unused. Opening the keyboard wakes it, so the first answer does not take a minute. No text is sent. */
+    private fun wakeServer() {
+        val now = SystemClock.uptimeMillis()
+        if (!settings.serverUrl.startsWith("https") || (wokenAt != 0L && now - wokenAt < 240000)) return
+        wokenAt = now
+        val client = AssistClient(settings.serverUrl, settings.replyLanguage, settings.meaningLanguage, settings.accessCode)
+        background.execute { client.wakeUp() }
     }
 
     // --- Improve: the user's own text ---------------------------------------------------
@@ -276,16 +326,18 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onRetry() { request?.let(::ask) }
-    override fun onPanelClosed() { request = null }
+    override fun onPanelClosed() { request = null; view?.closePanel() }
 
     private fun ask(r: Request) {
         request = r
         if (r.text.length > AssistClient.MAX_TEXT) { view?.showMessage(getString(R.string.too_long), retry = false); return }
-        view?.showLoading(getString(if (r.mode == Mode.REPLY) R.string.loading_reply else R.string.loading_improve))
+        val loading = getString(if (r.mode == Mode.REPLY) R.string.loading_reply else R.string.loading_improve)
+        view?.ask(AnswerPanel.Question(getString(if (r.mode == Mode.REPLY) R.string.message else R.string.your_text), r.text, r.draft, r.note), loading)
+        val progress = { part: AssistResult -> main.post { if (request === r) view?.showResult(part, meaningLabel(r.mode), loading) }; Unit }
         val client = AssistClient(settings.serverUrl, settings.replyLanguage, settings.meaningLanguage, settings.accessCode)
         background.execute {
             val answer: Result<AssistResult> = try {
-                Result.success(if (r.mode == Mode.REPLY) client.reply(r.text, r.draft) else client.compose(r.text))
+                Result.success(if (r.mode == Mode.REPLY) client.reply(r.text, r.draft, progress) else client.compose(r.text, progress))
             } catch (e: AssistException) {
                 Result.failure(e)
             } catch (e: Exception) {
@@ -294,7 +346,7 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
             main.post {
                 if (request !== r) return@post
                 answer.fold(
-                    { view?.showResult(it, meaningLabel(r.mode)) },
+                    { view?.showResult(it, meaningLabel(r.mode), loading) },
                     { view?.showMessage(it.message ?: getString(R.string.something_wrong), retry = true) }
                 )
             }
@@ -317,6 +369,7 @@ class LangFlowIME : InputMethodService(), KeyboardView.Listener {
         // A reply never overwrites a selected message; it replaces only the user's own draft.
         editor.replace(ic, field, option.text)
         lastChange = Change(field.full, editor.read(ic).full)
+        if (r.mode == Mode.REPLY) lastInserted = option.text
         request = null
         memory.forget()
         tracker.lost()

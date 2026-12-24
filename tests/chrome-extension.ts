@@ -83,6 +83,13 @@ fs.mkdirSync(shots, { recursive: true });
     assert.strictEqual(await text(wa), reply);
     assert.strictEqual(await sent(wa), 0);
   });
+  await test('WhatsApp: an AI reply left in the box is not mixed into the next answer', async () => {
+    await wa.hover('.message-in .copyable-text');
+    await wa.click('#reply-pill');
+    await wa.locator('.option').nth(3).waitFor();
+    assert.strictEqual(await wa.locator('#wants').inputValue(), '');
+    await wa.click('#close');
+  });
   await test('WhatsApp: Improve replaces the whole draft; Ctrl+Z brings it back', async () => {
     await wa.click('#box'); await wa.keyboard.press('Control+A'); await wa.keyboard.type('client ne 25000 nahi diye');
     await wa.click('#improve-pill');

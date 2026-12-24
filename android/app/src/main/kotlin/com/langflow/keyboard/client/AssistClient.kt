@@ -8,7 +8,8 @@ import java.net.URL
 import java.net.URLEncoder
 
 data class AssistOption(val label: String, val text: String, val meaning: String?, val warnings: List<String>)
-data class AssistResult(val meaning: String?, val notice: String?, val options: List<AssistOption>)
+/** [done] is false while the server is still writing or checking the meanings. */
+data class AssistResult(val meaning: String?, val notice: String?, val options: List<AssistOption>, val done: Boolean = true)
 
 /** Its message is written for the user and can be shown as it is. */
 class AssistException(message: String) : Exception(message)
@@ -21,17 +22,31 @@ class AssistClient(
     private val accessCode: String = ""
 ) {
 
-    fun reply(message: String, wantsToSay: String): AssistResult = post(
+    /** [onProgress] gets the parts that are ready so far, on the calling thread. */
+    fun reply(message: String, wantsToSay: String, onProgress: (AssistResult) -> Unit = {}): AssistResult = post(
         "reply",
-        JSONObject().put("message", message).put("wantsToSay", wantsToSay).put("replyLang", replyLang).put("meaningLang", meaningLang)
+        JSONObject().put("message", message).put("wantsToSay", wantsToSay).put("replyLang", replyLang).put("meaningLang", meaningLang),
+        onProgress
     )
 
-    fun compose(draft: String): AssistResult = post(
+    fun compose(draft: String, onProgress: (AssistResult) -> Unit = {}): AssistResult = post(
         "compose",
-        JSONObject().put("draft", draft).put("targetLang", replyLang).put("meaningLang", meaningLang)
+        JSONObject().put("draft", draft).put("targetLang", replyLang).put("meaningLang", meaningLang),
+        onProgress
     )
 
-    private fun post(path: String, body: JSONObject): AssistResult {
+    /** Wakes a sleeping free server and opens the connection early. Sends no text. */
+    fun wakeUp() {
+        if (checkServerUrl(serverUrl) != null) return
+        try {
+            val connection = URL("${serverUrl.trimEnd('/')}/health").openConnection() as HttpURLConnection
+            connection.connectTimeout = 10000
+            connection.readTimeout = 75000
+            connection.inputStream.use { it.readBytes() }
+        } catch (e: IOException) { /* the real question will show what is wrong */ }
+    }
+
+    private fun post(path: String, body: JSONObject, onProgress: (AssistResult) -> Unit): AssistResult {
         checkServerUrl(serverUrl)?.let { throw AssistException(it) }
         val connection = try {
             URL("${serverUrl.trimEnd('/')}/api/v1/assist/$path").openConnection() as HttpURLConnection
@@ -44,21 +59,31 @@ class AssistClient(
             connection.readTimeout = 75000 // a sleeping free server needs about a minute to wake up
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("Accept", "application/x-ndjson")
+            connection.setRequestProperty("Accept-Encoding", "identity") // compressing would hold the first parts back
             if (accessCode.isNotEmpty()) {
                 connection.setRequestProperty("X-Access-Code", URLEncoder.encode(accessCode, "UTF-8").replace("+", "%20"))
             }
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
+            val ok = connection.responseCode in 200..299
+            if (ok && connection.contentType.orEmpty().contains("ndjson")) {
+                // Read to the end and leave the connection open: the next question then starts faster.
+                return connection.inputStream.bufferedReader(Charsets.UTF_8).use { r -> readStages(r.lineSequence(), onProgress) }
+            }
+            val stream = if (ok) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
             return parse(text)
         } catch (e: SocketTimeoutException) {
-            throw AssistException("The server did not answer in time. Check the address. At home, the phone must be on the same Wi-Fi.")
-        } catch (e: IOException) {
-            throw AssistException("Cannot reach the server. Check the address. At home, the phone must be on the same Wi-Fi.")
-        } finally {
             connection.disconnect()
+            throw AssistException("The server did not answer in time. $hint")
+        } catch (e: IOException) {
+            connection.disconnect()
+            throw AssistException("Cannot reach the server. $hint")
         }
     }
+
+    private val hint = if (serverUrl.startsWith("https", true)) "Check the internet. If the server was asleep, try again in a minute."
+        else "Check the address. The phone must be on the same Wi-Fi as the PC."
 
     companion object {
         const val MAX_TEXT = 2000
@@ -75,6 +100,25 @@ class AssistClient(
             return null
         }
 
+        /** One JSON object per line: quick, then options (several times), then done or error. */
+        fun readStages(lines: Sequence<String>, onProgress: (AssistResult) -> Unit): AssistResult {
+            var result: AssistResult? = null
+            for (line in lines) {
+                if (line.isBlank()) continue
+                val o = try { JSONObject(line) } catch (e: org.json.JSONException) {
+                    throw AssistException("The connection was cut off. Please try again.")
+                }
+                when (o.optString("stage")) {
+                    "quick" -> onProgress(AssistResult(o.text("meaning"), null,
+                        listOfNotNull(o.text("translation")?.let { AssistOption("Quick translation", it, null, emptyList()) }), done = false))
+                    "options" -> onProgress(result(o.getJSONObject("data")).copy(done = false))
+                    "done" -> result = result(o.getJSONObject("data"))
+                    "error" -> throw AssistException(o.text("message") ?: "The server reported an error.")
+                }
+            }
+            return result ?: throw AssistException("The connection was cut off. Please try again.")
+        }
+
         fun parse(text: String): AssistResult {
             val root = try { JSONObject(text) } catch (e: org.json.JSONException) {
                 throw AssistException("The server sent something unexpected. Check the address.")
@@ -82,7 +126,10 @@ class AssistClient(
             if (!root.optBoolean("success")) {
                 throw AssistException(root.optJSONObject("error")?.text("message") ?: "The server reported an error.")
             }
-            val data = root.getJSONObject("data")
+            return result(root.getJSONObject("data"))
+        }
+
+        private fun result(data: JSONObject): AssistResult {
             val items = data.getJSONArray("options")
             val options = (0 until items.length()).map { i ->
                 val o = items.getJSONObject(i)

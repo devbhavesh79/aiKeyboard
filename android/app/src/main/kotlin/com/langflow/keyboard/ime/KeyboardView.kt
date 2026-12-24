@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -27,16 +28,14 @@ import com.langflow.keyboard.client.AssistResult
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility", "SetTextI18n")
 class KeyboardView(context: Context, private val listener: Listener) : LinearLayout(context) {
 
-    interface Listener : KeypadView.Listener {
+    interface Listener : KeypadView.Listener, AnswerPanel.Listener {
         override fun onPreviewChanged() {}
         fun onReply()
         fun onImprove()
         fun onUndo()
         fun onVoice()
         fun onSettings()
-        fun onOption(option: AssistOption)
-        fun onPanelClosed()
-        fun onRetry()
+        fun onChip()
         fun onWord(word: String)
     }
 
@@ -46,8 +45,7 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     private val keys = KeypadView(context, object : KeypadView.Listener by listener {
         override fun onPreviewChanged() = invalidate()
     })
-    private val panelContent = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(12)) }
-    private val panel = ScrollView(context).apply { addView(panelContent); visibility = GONE }
+    private val panel = AnswerPanel(context, listener, R.string.back_to_keys, R.string.tap_to_insert).apply { visibility = GONE }
 
     private val wordViews = List(3) { i ->
         TextView(context).apply {
@@ -59,6 +57,20 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
             onTap { if (text.isNotEmpty()) listener.onWord(text.toString()) }
             words.addView(this, LayoutParams(0, MATCH_PARENT, 1f))
         }
+    }
+
+    /** "Reply to: ..." after a message was copied; it takes the place of the words until the user types. */
+    private val chip = TextView(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        textSize = 15f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(color(R.color.primary_light))
+        setPadding(dp(14), 0, dp(14), 0)
+        visibility = GONE
+        onTap { listener.onChip() }
+        words.addView(this, LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
     init {
@@ -122,76 +134,40 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     /** The strip keeps its place while typing, so the keys never jump under the fingers. */
     fun setSuggestions(on: Boolean) { words.visibility = if (on) VISIBLE else GONE; showWords(emptyList()) }
 
+    fun showChip(text: String?) {
+        chip.text = text.orEmpty()
+        chip.visibility = if (text == null) GONE else VISIBLE
+        wordViews.forEach { it.visibility = if (text == null) VISIBLE else GONE }
+    }
+
     /** Best word in the middle, as on other keyboards. */
     fun showWords(list: List<String>) {
+        showChip(null)
         listOf(1, 0, 2).forEachIndexed { n, place -> wordViews[place].text = list.getOrElse(n) { "" } }
     }
 
     // --- Results panel -----------------------------------------------------------
 
-    fun showLoading(message: String) = showPanel { addText(message, 15f, R.color.keyboard_text_secondary) }
-
-    fun showMessage(message: String, retry: Boolean) = showPanel {
-        addText(message, 15f, R.color.status_amber)
-        if (retry) panelContent.addView(barButton(context.getString(R.string.try_again), true) { listener.onRetry() }.apply {
-            (layoutParams as LayoutParams).topMargin = dp(10)
-        })
-    }
-
-    fun showResult(result: AssistResult, meaningLabel: String) = showPanel {
-        result.meaning?.let {
-            addText(meaningLabel, 12f, R.color.keyboard_text_secondary)
-            addText(it, 16f, R.color.keyboard_text_primary)
-        }
-        result.notice?.let { addText(it, 13f, R.color.status_amber, top = 6) }
-        result.options.forEachIndexed { i, option -> panelContent.addView(card(option, i == 0)) }
-        if (result.options.isNotEmpty()) addText(context.getString(R.string.tap_to_insert), 12f, R.color.keyboard_text_secondary, top = 8)
-    }
+    fun ask(q: AnswerPanel.Question, loading: String) { panel.clearOffer(); panel.ask(q, loading); openPanel() }
+    fun showLoading(message: String) { panel.showLoading(message); openPanel() }
+    fun showMessage(message: String, retry: Boolean) { panel.showMessage(message, retry); openPanel() }
+    fun showResult(result: AssistResult, meaningLabel: String, loading: String) { panel.showResult(result, meaningLabel, loading); openPanel() }
+    fun offerNewMessage(text: String) = panel.offerNewMessage(text)
 
     fun isPanelOpen() = panel.visibility == VISIBLE
 
     fun closePanel() {
+        panel.clearOffer()
         panel.visibility = GONE
         keys.visibility = VISIBLE
     }
 
-    private fun showPanel(fill: () -> Unit) {
-        panelContent.removeAllViews()
-        panelContent.addView(TextView(context).apply {
-            text = context.getString(R.string.back_to_keys)
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.primary_light))
-            setPadding(0, dp(6), dp(24), dp(10))
-            onTap { closePanel(); listener.onPanelClosed() }
-        }, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        fill()
+    private fun openPanel() {
+        if (isPanelOpen()) return
         keys.reset()
         keys.visibility = GONE
         panel.visibility = VISIBLE
         panel.scrollTo(0, 0)
-    }
-
-    private fun addText(value: String, size: Float, colorId: Int, top: Int = 0) {
-        panelContent.addView(line(value, size, colorId), LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) })
-    }
-
-    private fun line(value: String, size: Float, colorId: Int) = TextView(context).apply {
-        text = value
-        textSize = size
-        setTextColor(color(colorId))
-    }
-
-    private fun card(option: AssistOption, best: Boolean) = LinearLayout(context).apply {
-        orientation = VERTICAL
-        setPadding(dp(12), dp(9), dp(12), dp(10))
-        background = rounded(R.color.keyboard_key_bg, R.color.keyboard_key_pressed, 10, if (best) R.color.primary_light else null)
-        layoutParams = LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) }
-        addView(line(option.label, 12f, R.color.primary_light).apply { typeface = Typeface.DEFAULT_BOLD })
-        addView(line(option.text, 16f, R.color.keyboard_text_primary))
-        addView(line(option.meaning ?: context.getString(R.string.no_meaning), 14f, R.color.keyboard_text_secondary))
-        option.warnings.forEach { addView(line(it, 13f, R.color.status_amber)) }
-        onTap { listener.onOption(option) }
     }
 
     private fun icon(image: Int, description: Int, back: Int?, action: () -> Unit) = ImageButton(context).apply {

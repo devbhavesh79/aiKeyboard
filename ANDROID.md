@@ -3,7 +3,10 @@
 A normal Android keyboard (`InputMethodService`) without external libraries. Main files:
 
 - `ime/LangFlowIME.kt`: Reply, Improve, Undo, voice. Answers that arrive after you changed the text or app are dropped.
-- `ime/KeyboardView.kt`: top bar, answers panel
+- `ime/KeyboardView.kt`: top bar, word strip, "Reply to: ..." after a copy
+- `ime/AnswerPanel.kt`: message, meaning and replies; fills up while the server is still writing
+- `ui/SelectedTextActivity.kt`: "AI KeyBoard" in the menu for selected text in any app
+- `manager/CopiedMessage.kt`: the copied message without WhatsApp's names and times; ignores clips marked as passwords
 - `ime/Keypad.kt`: key layout and touch logic (fast typing, slide to correct, long press, space bar cursor), without Android classes so it is fully unit tested
 - `ime/KeypadView.kt`: draws the keys
 - `manager/InputConnectionManager.kt`: reads and replaces text; Enter makes a new line when the app asks for it
